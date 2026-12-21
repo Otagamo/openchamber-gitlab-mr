@@ -1,21 +1,20 @@
 import { connectHost, HostRequestError } from '@openchamber/sdk';
-import type { GuestStatusView, GuestStatusTone } from '@openchamber/sdk';
-import {
-  applyHostReady,
-  mountBadge,
-  mountBanner,
-  mountButton,
-  mountList,
-  mountSpinner,
-  type BadgeHandle,
-  type BannerHandle,
-  type BannerTone,
-  type ButtonHandle,
-  type ListHandle,
-  type ListItem,
-  type SpinnerHandle,
-  type Tone,
-} from '@openchamber/sdk/ui';
+import { applyHostReady, mountBanner, type BannerHandle, type BannerTone } from '@openchamber/sdk/ui';
+
+type MrItem = {
+  iid: number;
+  title: string;
+  web_url: string;
+  source_branch: string;
+  target_branch: string;
+  draft: boolean;
+  author: string;
+  updated_at: string;
+};
+
+type MrResponse =
+  | { ok: true; project: string; mrs: MrItem[]; total: number | null }
+  | { ok: false; message: string; kind: 'config' | 'error' };
 
 const host = connectHost();
 const root = document.querySelector('#root') as HTMLElement;
@@ -24,40 +23,42 @@ let mounted = false;
 let directory: string | null | undefined = undefined;
 let locale = 'en';
 let loadSeq = 0;
+let hasRendered = false;
+let inFlight = false;
 
-let title: HTMLDivElement;
-let badgeRoot: HTMLDivElement;
-let countBadge: BadgeHandle | null = null;
-let summary: HTMLDivElement;
+let countBadge: HTMLSpanElement;
+let refreshButton: HTMLButtonElement;
+let projectRow: HTMLDivElement;
+let projectLabel: HTMLSpanElement;
 let notice: HTMLDivElement;
+let emptyRoot: HTMLDivElement;
+let skeletonRoot: HTMLDivElement;
 let listRoot: HTMLDivElement;
-let spinnerRoot: HTMLDivElement;
-let refreshButton: ButtonHandle;
-let list: ListHandle;
+let moreNote: HTMLDivElement;
 let banner: BannerHandle | null = null;
-let spinner: SpinnerHandle | null = null;
-const urls = new Map<string, string>();
 
-function badgeTone(tone: GuestStatusTone | undefined): Tone | undefined {
-  switch (tone) {
-    case 'accent':
-      return 'primary';
-    case 'muted':
-    case 'default':
-      return 'neutral';
-    case 'success':
-    case 'warning':
-    case 'error':
-    case 'info':
-      return tone;
-    default:
-      return undefined;
-  }
+const REFRESH_ICON =
+  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg>';
+const REPO_ICON =
+  '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293L12 6h7a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5Z"/></svg>';
+const CHECK_ICON =
+  '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
+function div(className: string): HTMLDivElement {
+  const node = document.createElement('div');
+  node.className = className;
+  return node;
 }
 
-function bannerTone(tone: 'muted' | 'info' | 'warning' | 'error' | undefined): BannerTone {
-  if (tone === 'error' || tone === 'warning') return tone;
-  return 'info';
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
 }
 
 function clearBanner(): void {
@@ -66,167 +67,251 @@ function clearBanner(): void {
   notice.replaceChildren();
 }
 
-function showBanner(tone: BannerTone, heading: string, body?: string): void {
+function hideContent(): void {
+  emptyRoot.hidden = true;
+  skeletonRoot.hidden = true;
+  listRoot.hidden = true;
+  moreNote.hidden = true;
+}
+
+function showBanner(tone: BannerTone, heading: string, body: string): void {
+  hideContent();
   clearBanner();
   banner = mountBanner(notice, { tone, title: heading, body });
 }
 
-function setLoading(loading: boolean): void {
-  spinner?.dispose();
-  spinner = null;
-  if (loading) spinner = mountSpinner(spinnerRoot, { label: 'Carregando merge requests' });
-  refreshButton.update({ loading });
+function showEmpty(title: string, body: string): void {
+  clearBanner();
+  hideContent();
+  const wrap = div('empty');
+  const icon = div('empty-icon');
+  icon.innerHTML = CHECK_ICON;
+  wrap.append(icon, el('div', 'empty-title', title), el('div', 'empty-body', body));
+  emptyRoot.replaceChildren(wrap);
+  emptyRoot.hidden = false;
 }
 
-function setCountBadge(count: number | null): void {
-  countBadge?.dispose();
-  countBadge = null;
-  badgeRoot.replaceChildren();
-  if (count != null && count > 0) {
-    countBadge = mountBadge(badgeRoot, { label: String(Math.min(999, count)), tone: 'info' });
+function setBadge(count: number | null): void {
+  countBadge.hidden = count == null || count <= 0;
+  if (count != null && count > 0) countBadge.textContent = String(Math.min(999, count));
+  void host.setBadge(count != null && count > 0 ? Math.min(999, count) : null).catch(() => {});
+}
+
+function setRefreshing(loading: boolean): void {
+  refreshButton.classList.toggle('loading', loading);
+  refreshButton.disabled = loading;
+}
+
+function relativeTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  const seconds = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (seconds < 60) return 'just now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(ms).toLocaleDateString('en', { month: 'short', day: 'numeric' });
+}
+
+function fullDate(iso: string): string {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms)
+    ? new Date(ms).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })
+    : '';
+}
+
+function buildCard(mr: MrItem): HTMLButtonElement {
+  const card = el('button', 'mr-card');
+  card.type = 'button';
+  card.dataset.draft = mr.draft ? 'true' : 'false';
+  card.title = 'Open in GitLab';
+  card.setAttribute('aria-label', `Open merge request !${mr.iid} in GitLab: ${mr.title}`);
+  card.addEventListener('click', () => {
+    void host.openUrl(mr.web_url);
+  });
+
+  const top = div('mr-top');
+  top.append(el('span', 'state-dot'), el('span', 'iid', `!${mr.iid}`));
+  if (mr.draft) top.append(el('span', 'draft-badge', 'Draft'));
+
+  const branches = el('span', 'branches');
+  branches.title = `${mr.source_branch} → ${mr.target_branch}`;
+  branches.append(
+    el('span', undefined, mr.source_branch),
+    el('span', 'arrow', '→'),
+    el('span', undefined, mr.target_branch),
+  );
+  const time = el('span', 'time', relativeTime(mr.updated_at));
+  time.title = fullDate(mr.updated_at);
+  top.append(branches, time);
+
+  const title = el('div', 'mr-title', mr.title);
+  const meta = div('mr-meta');
+  const authorLabel = mr.author ? `@${mr.author}` : 'unknown author';
+  const avatar = el('span', 'avatar', (mr.author || '?').slice(0, 1).toUpperCase());
+  avatar.setAttribute('aria-hidden', 'true');
+  meta.append(avatar, el('span', 'author', authorLabel), el('span', 'open-hint', 'Open ↗'));
+
+  card.append(top, title, meta);
+  return card;
+}
+
+function renderData(data: Extract<MrResponse, { ok: true }>): void {
+  clearBanner();
+  hideContent();
+  skeletonRoot.hidden = true;
+  projectLabel.textContent = data.project;
+  projectRow.title = data.project;
+  projectRow.hidden = false;
+
+  const total = data.total ?? data.mrs.length;
+  setBadge(total);
+  if (data.mrs.length === 0) {
+    showEmpty('No open merge requests', `Everything is up to date in ${data.project}.`);
+    return;
+  }
+
+  const list = div('mr-list');
+  list.setAttribute('role', 'list');
+  for (const mr of data.mrs) list.append(buildCard(mr));
+  listRoot.replaceChildren(list);
+  listRoot.hidden = false;
+
+  if (data.total != null && data.total > data.mrs.length) {
+    moreNote.textContent = `+${data.total - data.mrs.length} more open in GitLab`;
+    moreNote.hidden = false;
   }
 }
 
 function buildUi(): void {
-  const header = document.createElement('div');
-  header.className = 'head';
-  const heading = document.createElement('div');
-  heading.className = 'heading';
-  title = document.createElement('div');
-  title.className = 'title';
-  title.textContent = 'GitLab MRs';
-  badgeRoot = document.createElement('div');
-  badgeRoot.className = 'count';
-  heading.append(title, badgeRoot);
-  const buttonRoot = document.createElement('div');
-  refreshButton = mountButton(buttonRoot, {
-    label: 'Atualizar',
-    variant: 'outline',
-    size: 'sm',
-    onClick: () => {
-      void (async () => {
-        try {
-          await host.serviceRequest({
-            method: 'POST',
-            path: '/status',
-            ...(directory ? { query: { directory } } : {}),
-            body: JSON.stringify({ id: 'refresh' }),
-          });
-        } catch {
-          // The following read reports an unavailable service.
-        }
-        await load(false);
-      })();
-    },
+  const header = div('head');
+  const brand = div('brand');
+  const mark = el('span', 'brand-mark', '!');
+  mark.setAttribute('aria-hidden', 'true');
+  countBadge = el('span', 'count-pill');
+  countBadge.hidden = true;
+  brand.append(mark, el('div', 'title', 'GitLab MRs'), countBadge);
+
+  refreshButton = el('button', 'icon-btn');
+  refreshButton.type = 'button';
+  refreshButton.title = 'Refresh';
+  refreshButton.setAttribute('aria-label', 'Refresh merge requests');
+  refreshButton.innerHTML = REFRESH_ICON;
+  refreshButton.addEventListener('click', () => {
+    void refresh();
   });
-  header.append(heading, buttonRoot);
+  header.append(brand, refreshButton);
 
-  summary = document.createElement('div');
-  summary.className = 'summary';
+  projectRow = div('project-row');
+  projectRow.hidden = true;
+  projectRow.innerHTML = REPO_ICON;
+  projectLabel = el('span', 'project');
+  projectRow.append(projectLabel);
 
-  const body = document.createElement('div');
-  body.className = 'body';
-  notice = document.createElement('div');
-  spinnerRoot = document.createElement('div');
-  listRoot = document.createElement('div');
-  body.append(notice, spinnerRoot, listRoot);
-  root.append(header, summary, body);
-
-  list = mountList(listRoot, {
-    items: [],
-    ariaLabel: 'Merge requests',
-    onSelect: (id) => {
-      const url = urls.get(id);
-      if (url) void host.openUrl(url);
-    },
-  });
+  const body = div('body');
+  notice = div('notice');
+  emptyRoot = div('empty-host');
+  skeletonRoot = div('skeleton-wrap');
+  skeletonRoot.hidden = true;
+  skeletonRoot.append(div('skeleton-card'), div('skeleton-card'), div('skeleton-card'));
+  listRoot = div('list-host');
+  listRoot.hidden = true;
+  moreNote = div('more-note');
+  moreNote.hidden = true;
+  body.append(notice, emptyRoot, skeletonRoot, listRoot, moreNote);
+  root.replaceChildren(header, projectRow, body);
 
   window.setInterval(() => {
-    if (directory && !document.hidden) void load(false);
+    if (directory && !inFlight && !document.hidden) void load();
   }, 10_000);
 }
 
-function render(view: GuestStatusView): void {
+function resetForDirectory(): void {
+  hasRendered = false;
   clearBanner();
-  summary.textContent = view.summary ?? '';
-
-  const notes = view.rows.filter(
-    (row): row is Extract<GuestStatusView['rows'][number], { kind: 'note' }> => row.kind === 'note',
-  );
-  if (notes.length > 0) {
-    const first = notes[0];
-    if (first) showBanner(bannerTone(first.tone), notes.map((note) => note.text).join(' '));
-  }
-
-  urls.clear();
-  const items: ListItem[] = [];
-  for (const row of view.rows) {
-    if (row.kind !== 'line') continue;
-    const chip = row.content?.kind === 'chips' ? row.content.chips[0] : undefined;
-    if (chip?.url) urls.set(row.id, chip.url);
-    items.push({
-      id: row.id,
-      title: row.label,
-      ...(chip?.label ? { subtitle: chip.label } : row.tooltip ? { subtitle: row.tooltip } : {}),
-      ...(row.badge ? { badge: { label: row.badge.label, ...(row.badge.tone ? { tone: badgeTone(row.badge.tone) } : {}) } } : {}),
-    });
-  }
-  list.update({ items });
-
-  const match = /^(\d+)\b/.exec(view.summary ?? '');
-  const count = match ? Number(match[1]) : items.length;
-  setCountBadge(count);
-  void host.setBadge(count > 0 ? Math.min(999, count) : null).catch(() => {});
+  hideContent();
+  projectRow.hidden = true;
+  projectLabel.textContent = '';
+  setBadge(null);
 }
 
-async function load(clearCache: boolean): Promise<void> {
+async function refresh(): Promise<void> {
+  try {
+    await host.serviceRequest({
+      method: 'POST',
+      path: '/status',
+      ...(directory ? { query: { directory } } : {}),
+      body: JSON.stringify({ id: 'refresh' }),
+    });
+  } catch {
+    // The following read reports an unavailable service.
+  }
+  await load();
+}
+
+async function load(): Promise<void> {
   const current = ++loadSeq;
   clearBanner();
   if (!directory) {
-    summary.textContent = '';
-    showBanner('info', 'Sem projeto aberto.', 'Abra uma sessão com um projeto Git.');
-    list?.update({ items: [] });
-    setCountBadge(null);
-    void host.setBadge(null).catch(() => {});
+    resetForDirectory();
+    showEmpty('No project open', 'Open a session with a Git repository to see its merge requests.');
     return;
   }
-  setLoading(true);
+
+  inFlight = true;
+  if (hasRendered) {
+    setRefreshing(true);
+  } else {
+    hideContent();
+    skeletonRoot.hidden = false;
+  }
+
   try {
-    if (clearCache) {
-      await host.serviceRequest({
-        method: 'POST',
-        path: '/status',
-        query: { directory },
-        body: JSON.stringify({ id: 'refresh' }),
-      });
-    }
     const result = await host.serviceRequest({
       method: 'GET',
-      path: '/status',
+      path: '/mrs',
       query: { directory, locale },
     });
     if (current !== loadSeq) return;
     if (result.status !== 200 || typeof result.body !== 'string') {
-      throw new Error(`O serviço respondeu HTTP ${result.status}.`);
+      throw new Error(`The service answered HTTP ${result.status}.`);
     }
-    render(JSON.parse(result.body) as GuestStatusView);
+    const data = JSON.parse(result.body) as MrResponse;
+    if (!data || typeof data !== 'object' || typeof data.ok !== 'boolean') {
+      throw new Error('Unexpected response from the service.');
+    }
+    if (!data.ok) {
+      resetForDirectory();
+      showBanner(
+        data.kind === 'config' ? 'warning' : 'error',
+        data.kind === 'config' ? 'Configuration needed' : 'Could not load merge requests',
+        data.message,
+      );
+      return;
+    }
+    hasRendered = true;
+    renderData(data);
   } catch (error) {
     if (current !== loadSeq) return;
+    resetForDirectory();
     const message =
       error instanceof HostRequestError
         ? error.code === 'NO_SERVICE'
-          ? 'Permita o serviço local em Settings → Extensions.'
+          ? "Allow this extension's local service in Settings → Extensions."
           : `${error.code}: ${error.message}`
         : error instanceof Error
           ? error.message
           : String(error);
-    summary.textContent = '';
-    showBanner('error', 'Não foi possível ler os merge requests.', message);
-    list?.update({ items: [] });
-    setCountBadge(null);
-    void host.setBadge(null).catch(() => {});
+    showBanner('error', 'Could not load merge requests', message);
   } finally {
-    if (current === loadSeq) setLoading(false);
+    if (current === loadSeq) {
+      inFlight = false;
+      setRefreshing(false);
+      skeletonRoot.hidden = true;
+    }
   }
 }
 
@@ -239,6 +324,7 @@ host.onReady((ctx) => {
   }
   if (ctx.directory !== directory) {
     directory = ctx.directory;
-    void load(false);
+    resetForDirectory();
+    void load();
   }
 });

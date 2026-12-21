@@ -1,5 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { listMergeRequests, type MergeRequestsResult } from './gitlab.ts';
+import {
+  listMergeRequests,
+  type MergeRequest,
+  type MergeRequestsResult,
+} from './gitlab.ts';
 import { resolveGitProject, type ProjectResolution } from './git-remote.ts';
 import { buildStatusView } from './status-view.ts';
 
@@ -16,6 +20,15 @@ export type StatusServiceOptions = {
 };
 
 type CacheEntry = { at: number; result: MergeRequestsResult };
+
+type Gathered =
+  | { kind: 'config'; message: string }
+  | { kind: 'error'; message: string; tone: 'warning' | 'error' }
+  | { kind: 'ok'; project: string; mrs: MergeRequest[]; total: number | null };
+
+export type PanelMergeRequests =
+  | { ok: true; project: string; mrs: MergeRequest[]; total: number | null }
+  | { ok: false; message: string; kind: 'config' | 'error' };
 
 const SETTINGS_DEFAULTS = { hostDefault: 'gitlab.com' };
 const BODY_MAX_BYTES = 16_384;
@@ -87,28 +100,28 @@ export function createStatusService(options: StatusServiceOptions) {
     return { host, token };
   };
 
-  const buildView = async (directory: string | null): Promise<unknown> => {
+  const gather = async (directory: string | null): Promise<Gathered> => {
     let settings: { host: string | null; token: string };
     try {
       settings = await getSettings();
     } catch {
-      return buildStatusView({ kind: 'error', message: 'Não foi possível ler as configurações da extensão.', tone: 'error' });
+      return { kind: 'error', message: 'Could not read the extension settings.', tone: 'error' };
     }
 
     if (!settings.host) {
-      return buildStatusView({
+      return {
         kind: 'config',
-        message: 'Host inválido. Use um hostname HTTPS, como gitlab.com ou gitlab.wefor.com.br.',
-      });
+        message: 'Invalid host. Use an HTTPS hostname, such as gitlab.com or gitlab.wefor.com.br.',
+      };
     }
     if (!settings.token) {
-      return buildStatusView({
+      return {
         kind: 'config',
-        message: `Configure o host (${hostnameOf(settings.host)}) e o token em Settings → Extensions → GitLab MRs.`,
-      });
+        message: `Configure the host (${hostnameOf(settings.host)}) and token in Settings → Extensions → GitLab MRs.`,
+      };
     }
     if (!directory) {
-      return buildStatusView({ kind: 'error', message: 'Sem projeto aberto.', tone: 'warning' });
+      return { kind: 'error', message: 'No project open.', tone: 'warning' };
     }
 
     const configuredHostname = hostnameOf(settings.host);
@@ -116,24 +129,24 @@ export function createStatusService(options: StatusServiceOptions) {
     try {
       project = await resolveProject(directory, configuredHostname);
     } catch {
-      return buildStatusView({ kind: 'error', message: 'Não foi possível ler o remoto Git do projeto.', tone: 'warning' });
+      return { kind: 'error', message: "Could not read this project's Git remote.", tone: 'warning' };
     }
 
     if (!project.ok) {
       const message =
         project.reason === 'not-a-repo'
-          ? 'Este projeto não é um repositório Git.'
+          ? 'This project is not a Git repository.'
           : project.reason === 'no-remote'
-            ? 'Nenhum remote Git encontrado neste projeto.'
-            : 'Sem projeto aberto.';
-      return buildStatusView({ kind: 'error', message, tone: 'warning' });
+            ? 'No Git repository remote found in this project.'
+            : 'No project open.';
+      return { kind: 'error', message, tone: 'warning' };
     }
 
     if (project.host !== configuredHostname) {
-      return buildStatusView({
+      return {
         kind: 'config',
-        message: `O remote aponta para ${project.host}, mas o host configurado é ${configuredHostname}. Ajuste o host em Settings → Extensions.`,
-      });
+        message: `Remote points to ${project.host}, but the configured host is ${configuredHostname}. Update the host in Settings → Extensions.`,
+      };
     }
 
     const key = `${settings.host}\n${project.project}`;
@@ -155,19 +168,38 @@ export function createStatusService(options: StatusServiceOptions) {
     }
 
     if (!result.ok) {
-      return buildStatusView({
+      return {
         kind: 'error',
         message: result.message,
         tone: result.kind === 'invalid-response' || result.kind === 'server' ? 'error' : 'warning',
-      });
+      };
     }
 
-    return buildStatusView({
-      kind: 'ok',
-      project: project.project,
-      mrs: result.mrs,
-      total: result.total,
-    });
+    return { kind: 'ok', project: project.project, mrs: result.mrs, total: result.total };
+  };
+
+  const buildView = async (directory: string | null): Promise<unknown> => {
+    const state = await gather(directory);
+    if (state.kind === 'ok') {
+      return buildStatusView({ kind: 'ok', project: state.project, mrs: state.mrs, total: state.total });
+    }
+    return buildStatusView(state);
+  };
+
+  const buildPanel = async (directory: string | null): Promise<PanelMergeRequests> => {
+    const state = await gather(directory);
+    if (state.kind === 'ok') {
+      return { ok: true, project: state.project, mrs: state.mrs, total: state.total };
+    }
+    return { ok: false, message: state.message, kind: state.kind };
+  };
+
+  const directoryFrom = (req: IncomingMessage, url: URL): string | null => {
+    const headerDirectory = req.headers['x-openchamber-directory'];
+    const directory =
+      url.searchParams.get('directory')?.trim() ||
+      (typeof headerDirectory === 'string' ? headerDirectory.trim() : '');
+    return directory || null;
   };
 
   const route = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -187,18 +219,22 @@ export function createStatusService(options: StatusServiceOptions) {
       return;
     }
 
+    if (url.pathname === '/mrs') {
+      if (req.method !== 'GET') {
+        json(res, 405, { error: 'method-not-allowed' });
+        return;
+      }
+      json(res, 200, await buildPanel(directoryFrom(req, url)));
+      return;
+    }
+
     if (url.pathname !== '/status') {
       json(res, 404, { error: 'not-found' });
       return;
     }
 
     if (req.method === 'GET') {
-      const headerDirectory = req.headers['x-openchamber-directory'];
-      const directory =
-        url.searchParams.get('directory')?.trim() ||
-        (typeof headerDirectory === 'string' ? headerDirectory.trim() : '');
-      const view = await buildView(directory || null);
-      json(res, 200, view);
+      json(res, 200, await buildView(directoryFrom(req, url)));
       return;
     }
 
@@ -207,7 +243,7 @@ export function createStatusService(options: StatusServiceOptions) {
       try {
         body = JSON.parse(await readBody(req));
       } catch {
-        json(res, 400, { message: 'Requisição inválida.' });
+        json(res, 400, { message: 'Invalid request.' });
         return;
       }
       const id = body && typeof body === 'object' ? (body as { id?: unknown }).id : undefined;
@@ -216,7 +252,7 @@ export function createStatusService(options: StatusServiceOptions) {
         json(res, 200, { ok: true });
         return;
       }
-      json(res, 400, { message: 'Ação desconhecida.' });
+      json(res, 400, { message: 'Unknown action.' });
       return;
     }
 

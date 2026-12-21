@@ -46,14 +46,14 @@
               "type": "text",
               "label": "GitLab host",
               "default": "gitlab.com",
-              "description": "Hostname HTTPS do seu GitLab (ex.: gitlab.wefor.com.br)."
+              "description": "HTTPS host of your GitLab instance (e.g. gitlab.wefor.com.br)."
             },
             {
               "id": "token",
               "type": "text",
               "label": "Access token (read_api)",
               "secret": true,
-              "description": "Personal access token somente leitura; lido apenas pelo serviço local."
+              "description": "Read-only personal access token; read only by the local service."
             }
           ]
         }

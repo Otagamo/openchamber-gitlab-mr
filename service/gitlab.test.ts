@@ -141,7 +141,7 @@ test('listMergeRequests handles invalid JSON, non-array and network failures', a
   assert.equal(timeout.ok, false);
   if (!timeout.ok) {
     assert.equal(timeout.kind, 'network');
-    assert.match(timeout.message, /Tempo esgotado/);
+    assert.match(timeout.message, /Timed out while querying GitLab/);
   }
 
   const offline = await listMergeRequests({

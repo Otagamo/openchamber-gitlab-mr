@@ -39,8 +39,8 @@ test('ok view lists merge requests, draft state and summary', () => {
     assert.equal(first.content.chips[0]?.url, 'https://gitlab.com/group/proj/-/merge_requests/12');
     assert.equal(first.content.chips[0]?.label, 'WIP: fix login');
   }
-  assert.equal(view.summary, '2 abertos · group/proj');
-  assert.deepEqual(view.controls, [{ kind: 'button', id: 'refresh', label: 'Atualizar' }]);
+  assert.equal(view.summary, '2 open · group/proj');
+  assert.deepEqual(view.controls, [{ kind: 'button', id: 'refresh', label: 'Refresh' }]);
 });
 
 test('ok view shows an empty note when there are no merge requests', () => {
@@ -48,7 +48,7 @@ test('ok view shows an empty note when there are no merge requests', () => {
   assert.equal(guestStatusViewSchema.safeParse(view).success, true);
   assert.equal(view.rows.length, 1);
   assert.equal(view.rows[0]?.kind, 'note');
-  assert.equal(view.summary, '0 abertos · group/proj');
+  assert.equal(view.summary, '0 open · group/proj');
 });
 
 test('ok view caps rows at 16 and reports hidden merge requests', () => {
@@ -58,7 +58,7 @@ test('ok view caps rows at 16 and reports hidden merge requests', () => {
   assert.equal(view.rows.length, 16);
   const last = view.rows[15];
   assert.equal(last.kind, 'note');
-  if (last.kind === 'note') assert.match(last.text, /\+27 merge requests/);
+  if (last.kind === 'note') assert.match(last.text, /\+27 more open merge requests/);
 });
 
 test('ok view truncates long text to schema limits', () => {
@@ -82,9 +82,9 @@ test('ok view truncates long text to schema limits', () => {
 
 test('config and error views are valid schema notes with a refresh control', () => {
   for (const input of [
-    { kind: 'config' as const, message: 'Configure o token.' },
-    { kind: 'error' as const, message: 'Token inválido.', tone: 'warning' as const },
-    { kind: 'error' as const, message: 'GitLab respondeu 502.', tone: 'error' as const },
+    { kind: 'config' as const, message: 'Configure the token.' },
+    { kind: 'error' as const, message: 'Invalid token.', tone: 'warning' as const },
+    { kind: 'error' as const, message: 'GitLab answered HTTP 502.', tone: 'error' as const },
   ]) {
     const view = buildStatusView(input);
     assert.equal(guestStatusViewSchema.safeParse(view).success, true);

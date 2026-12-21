@@ -104,33 +104,33 @@ export async function listMergeRequests(input: ListMergeRequestsInput): Promise<
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
     if (name === 'TimeoutError' || name === 'AbortError') {
-      return failure('network', 'Tempo esgotado ao consultar o GitLab.');
+      return failure('network', 'Timed out while querying GitLab.');
     }
-    return failure('network', 'Não foi possível conectar ao GitLab.');
+    return failure('network', 'Could not connect to GitLab.');
   }
 
   const status = response.status;
-  if (status === 401) return failure('unauthorized', 'Token inválido ou expirado.', status);
+  if (status === 401) return failure('unauthorized', 'Invalid or expired token.', status);
   if (status === 403) {
-    return failure('forbidden', 'Token sem permissão (use o escopo read_api) ou acesso negado.', status);
+    return failure('forbidden', 'Token lacks permission (use the read_api scope) or project access was denied.', status);
   }
   if (status === 404) {
-    return failure('not-found', `Projeto não encontrado ou sem acesso: ${project}.`, status);
+    return failure('not-found', `Project not found or no access: ${project}.`, status);
   }
   if (status === 429) {
-    return failure('rate-limit', 'GitLab limitou as requisições. Tente novamente em instantes.', status);
+    return failure('rate-limit', 'GitLab rate-limited requests. Try again shortly.', status);
   }
-  if (status >= 500) return failure('server', `GitLab respondeu ${status}.`, status);
-  if (!response.ok) return failure('server', `GitLab respondeu ${status}.`, status);
+  if (status >= 500) return failure('server', `GitLab answered HTTP ${status}.`, status);
+  if (!response.ok) return failure('server', `GitLab answered HTTP ${status}.`, status);
 
   let body: unknown;
   try {
     body = JSON.parse(await response.text());
   } catch {
-    return failure('invalid-response', 'Resposta inesperada do GitLab.', status);
+    return failure('invalid-response', 'Unexpected response from GitLab.', status);
   }
   if (!Array.isArray(body)) {
-    return failure('invalid-response', 'Resposta inesperada do GitLab.', status);
+    return failure('invalid-response', 'Unexpected response from GitLab.', status);
   }
 
   const mrs = body

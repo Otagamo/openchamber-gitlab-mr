@@ -273,31 +273,31 @@ async function listMergeRequests(input) {
   } catch (error) {
     const name = error instanceof Error ? error.name : "";
     if (name === "TimeoutError" || name === "AbortError") {
-      return failure("network", "Tempo esgotado ao consultar o GitLab.");
+      return failure("network", "Timed out while querying GitLab.");
     }
-    return failure("network", "N\xE3o foi poss\xEDvel conectar ao GitLab.");
+    return failure("network", "Could not connect to GitLab.");
   }
   const status = response.status;
-  if (status === 401) return failure("unauthorized", "Token inv\xE1lido ou expirado.", status);
+  if (status === 401) return failure("unauthorized", "Invalid or expired token.", status);
   if (status === 403) {
-    return failure("forbidden", "Token sem permiss\xE3o (use o escopo read_api) ou acesso negado.", status);
+    return failure("forbidden", "Token lacks permission (use the read_api scope) or project access was denied.", status);
   }
   if (status === 404) {
-    return failure("not-found", `Projeto n\xE3o encontrado ou sem acesso: ${project}.`, status);
+    return failure("not-found", `Project not found or no access: ${project}.`, status);
   }
   if (status === 429) {
-    return failure("rate-limit", "GitLab limitou as requisi\xE7\xF5es. Tente novamente em instantes.", status);
+    return failure("rate-limit", "GitLab rate-limited requests. Try again shortly.", status);
   }
-  if (status >= 500) return failure("server", `GitLab respondeu ${status}.`, status);
-  if (!response.ok) return failure("server", `GitLab respondeu ${status}.`, status);
+  if (status >= 500) return failure("server", `GitLab answered HTTP ${status}.`, status);
+  if (!response.ok) return failure("server", `GitLab answered HTTP ${status}.`, status);
   let body;
   try {
     body = JSON.parse(await response.text());
   } catch {
-    return failure("invalid-response", "Resposta inesperada do GitLab.", status);
+    return failure("invalid-response", "Unexpected response from GitLab.", status);
   }
   if (!Array.isArray(body)) {
-    return failure("invalid-response", "Resposta inesperada do GitLab.", status);
+    return failure("invalid-response", "Unexpected response from GitLab.", status);
   }
   const mrs = body.map(sanitizeMergeRequest).filter((mr) => mr !== null);
   const totalHeader = response.headers.get("x-total");
@@ -490,7 +490,7 @@ function mrRow(mr) {
   };
 }
 function buildStatusView(input) {
-  const controls = [{ kind: "button", id: "refresh", label: "Atualizar" }];
+  const controls = [{ kind: "button", id: "refresh", label: "Refresh" }];
   if (input.kind === "config") {
     return { rows: [note("config", input.message, "warning")], controls };
   }
@@ -500,14 +500,14 @@ function buildStatusView(input) {
   const shown = input.mrs.slice(0, ROWS_SHOWN);
   const rows = shown.map(mrRow);
   if (shown.length === 0) {
-    rows.push(note("empty", "Nenhum merge request aberto neste projeto.", "muted"));
+    rows.push(note("empty", "No open merge requests in this project.", "muted"));
   } else if (input.total != null && input.total > input.mrs.length) {
     if (rows.length < MAX_ROWS) {
-      rows.push(note("more", `+${input.total - input.mrs.length} merge requests abertos no GitLab.`, "muted"));
+      rows.push(note("more", `+${input.total - input.mrs.length} more open merge requests in GitLab.`, "muted"));
     }
   }
   const count = input.total ?? input.mrs.length;
-  const summary = clip(`${count} aberto${count === 1 ? "" : "s"} \xB7 ${input.project}`, SUMMARY_MAX);
+  const summary = clip(`${count} open \xB7 ${input.project}`, SUMMARY_MAX);
   return {
     rows: rows.slice(0, MAX_ROWS),
     controls,
@@ -578,44 +578,44 @@ function createStatusService(options) {
     const token2 = (settings.token ?? "").trim();
     return { host, token: token2 };
   };
-  const buildView = async (directory) => {
+  const gather = async (directory) => {
     let settings;
     try {
       settings = await getSettings();
     } catch {
-      return buildStatusView({ kind: "error", message: "N\xE3o foi poss\xEDvel ler as configura\xE7\xF5es da extens\xE3o.", tone: "error" });
+      return { kind: "error", message: "Could not read the extension settings.", tone: "error" };
     }
     if (!settings.host) {
-      return buildStatusView({
+      return {
         kind: "config",
-        message: "Host inv\xE1lido. Use um hostname HTTPS, como gitlab.com ou gitlab.wefor.com.br."
-      });
+        message: "Invalid host. Use an HTTPS hostname, such as gitlab.com or gitlab.wefor.com.br."
+      };
     }
     if (!settings.token) {
-      return buildStatusView({
+      return {
         kind: "config",
-        message: `Configure o host (${hostnameOf(settings.host)}) e o token em Settings \u2192 Extensions \u2192 GitLab MRs.`
-      });
+        message: `Configure the host (${hostnameOf(settings.host)}) and token in Settings \u2192 Extensions \u2192 GitLab MRs.`
+      };
     }
     if (!directory) {
-      return buildStatusView({ kind: "error", message: "Sem projeto aberto.", tone: "warning" });
+      return { kind: "error", message: "No project open.", tone: "warning" };
     }
     const configuredHostname = hostnameOf(settings.host);
     let project;
     try {
       project = await resolveProject(directory, configuredHostname);
     } catch {
-      return buildStatusView({ kind: "error", message: "N\xE3o foi poss\xEDvel ler o remoto Git do projeto.", tone: "warning" });
+      return { kind: "error", message: "Could not read this project's Git remote.", tone: "warning" };
     }
     if (!project.ok) {
-      const message = project.reason === "not-a-repo" ? "Este projeto n\xE3o \xE9 um reposit\xF3rio Git." : project.reason === "no-remote" ? "Nenhum remote Git encontrado neste projeto." : "Sem projeto aberto.";
-      return buildStatusView({ kind: "error", message, tone: "warning" });
+      const message = project.reason === "not-a-repo" ? "This project is not a Git repository." : project.reason === "no-remote" ? "No Git repository remote found in this project." : "No project open.";
+      return { kind: "error", message, tone: "warning" };
     }
     if (project.host !== configuredHostname) {
-      return buildStatusView({
+      return {
         kind: "config",
-        message: `O remote aponta para ${project.host}, mas o host configurado \xE9 ${configuredHostname}. Ajuste o host em Settings \u2192 Extensions.`
-      });
+        message: `Remote points to ${project.host}, but the configured host is ${configuredHostname}. Update the host in Settings \u2192 Extensions.`
+      };
     }
     const key = `${settings.host}
 ${project.project}`;
@@ -636,18 +636,32 @@ ${project.project}`;
       if (cache.size > 200) cache.clear();
     }
     if (!result.ok) {
-      return buildStatusView({
+      return {
         kind: "error",
         message: result.message,
         tone: result.kind === "invalid-response" || result.kind === "server" ? "error" : "warning"
-      });
+      };
     }
-    return buildStatusView({
-      kind: "ok",
-      project: project.project,
-      mrs: result.mrs,
-      total: result.total
-    });
+    return { kind: "ok", project: project.project, mrs: result.mrs, total: result.total };
+  };
+  const buildView = async (directory) => {
+    const state = await gather(directory);
+    if (state.kind === "ok") {
+      return buildStatusView({ kind: "ok", project: state.project, mrs: state.mrs, total: state.total });
+    }
+    return buildStatusView(state);
+  };
+  const buildPanel = async (directory) => {
+    const state = await gather(directory);
+    if (state.kind === "ok") {
+      return { ok: true, project: state.project, mrs: state.mrs, total: state.total };
+    }
+    return { ok: false, message: state.message, kind: state.kind };
+  };
+  const directoryFrom = (req, url) => {
+    const headerDirectory = req.headers["x-openchamber-directory"];
+    const directory = url.searchParams.get("directory")?.trim() || (typeof headerDirectory === "string" ? headerDirectory.trim() : "");
+    return directory || null;
   };
   const route = async (req, res) => {
     if (req.headers.authorization !== `Bearer ${options.token}`) {
@@ -663,15 +677,20 @@ ${project.project}`;
       json(res, 200, { ok: true });
       return;
     }
+    if (url.pathname === "/mrs") {
+      if (req.method !== "GET") {
+        json(res, 405, { error: "method-not-allowed" });
+        return;
+      }
+      json(res, 200, await buildPanel(directoryFrom(req, url)));
+      return;
+    }
     if (url.pathname !== "/status") {
       json(res, 404, { error: "not-found" });
       return;
     }
     if (req.method === "GET") {
-      const headerDirectory = req.headers["x-openchamber-directory"];
-      const directory = url.searchParams.get("directory")?.trim() || (typeof headerDirectory === "string" ? headerDirectory.trim() : "");
-      const view = await buildView(directory || null);
-      json(res, 200, view);
+      json(res, 200, await buildView(directoryFrom(req, url)));
       return;
     }
     if (req.method === "POST") {
@@ -679,7 +698,7 @@ ${project.project}`;
       try {
         body = JSON.parse(await readBody(req));
       } catch {
-        json(res, 400, { message: "Requisi\xE7\xE3o inv\xE1lida." });
+        json(res, 400, { message: "Invalid request." });
         return;
       }
       const id = body && typeof body === "object" ? body.id : void 0;
@@ -688,7 +707,7 @@ ${project.project}`;
         json(res, 200, { ok: true });
         return;
       }
-      json(res, 400, { message: "A\xE7\xE3o desconhecida." });
+      json(res, 400, { message: "Unknown action." });
       return;
     }
     json(res, 405, { error: "method-not-allowed" });

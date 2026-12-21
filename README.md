@@ -14,7 +14,8 @@ A seção do Work Status é desenhada pelo próprio OpenChamber (`statusSection.
 - Lista `state=opened&scope=all` ordenados por `updated_at`, até 15 linhas na seção do Work Status (limite nativo de 16 linhas; mostra `+N` quando há mais e um resumo no cabeçalho recolhido). No painel da rail a lista usa o `mountList` do UI kit, atualiza a cada 10 s e ao clicar abre o MR via `host.openUrl`.
 - Linha do MR: `!iid`, branch de origem, chip com o título que abre o MR no GitLab, selo `Draft` quando rascunho e tooltip com autor e branches.
 - Ícone `git-pull-request` no menu lateral. O painel chama `host.setBadge(count)` com o número de MRs abertos (0–999; `null` quando zero/erro). **Limitação do OpenChamber 2.11.1:** essa API desenha só um **ponto** no ícone e coloca a contagem no tooltip/`aria-label` (`GitLab MRs, 1 item`), sem número visível sobre o ícone; o ponto ainda fica oculto enquanto o painel está aberto e o estado é só em memória (precisa o frame ter rodado uma vez após recarregar). Como contador visível, o painel mostra um `mountBadge` numérico ao lado do título `GitLab MRs` e o resumo `N aberto · …`; a seção recolhida do Work Status mostra o mesmo resumo. Não há API para atualização contínua com o painel fechado.
-- Botão **Atualizar** (controle do Work Status) limpa o cache e relê; cache padrão de 10 s para não consultar o GitLab a cada polling de 5 s.
+- Botão **Refresh** (controle do Work Status) limpa o cache e relê; cache padrão de 10 s para não consultar o GitLab a cada polling de 5 s.
+- Interface da extensão em **inglês** (painel, Work Status, notas de erro/config, resumo e descrições das settings).
 - Erros viram notas curtas no painel: sem host/token, host inválido, remote de outro host, projeto não-Git, 401/403/404/429/5xx e falha de rede, sem expor o token.
 
 ## Requisitos
@@ -44,11 +45,11 @@ Sessão/Work Status ──(GET /status?directory=…&sessionId=…&locale=…)�
 ```
 
 - `service/main.ts` — shell HTTP em `127.0.0.1:$OPENCHAMBER_SERVICE_PORT`, valida `Authorization: Bearer $OPENCHAMBER_SERVICE_TOKEN` em todas as rotas (inclusive `/health`), monta o serviço real com `createServiceHost({ env: process.env })`.
-- `service/app.ts` — rotas `/health` e `/status` (GET lê `directory`/`locale`; POST aceita `{ "id": "refresh" }`), validação/normalização do host, escolha do remote compatível, cache e mapeamento de erros.
+- `service/app.ts` — rotas `/health`, `/status` (visão `GuestStatusView` do Work Status; GET lê `directory`/`locale`; POST aceita `{ "id": "refresh" }`) e `/mrs` (JSON estruturado `{ ok, project, mrs, total } | { ok:false, message, kind }` para o painel), validação/normalização do host, escolha do remote compatível, cache e mapeamento de erros em inglês.
 - `service/git-remote.ts` — leitura de `.git/config` (diretório, arquivo de worktree linkado) e parsing de remotes; funções puras testáveis.
 - `service/gitlab.ts` — cliente da API v4 do GitLab (`PRIVATE-TOKEN`, timeout 10 s, sanitização dos campos e mensagens de erro).
 - `service/status-view.ts` — monta `GuestStatusView` dentro dos limites do schema.
-- `panel/index.html` + `panel/main.ts` (+ bundle IIFE `panel/main.js`) — painel do ícone na rail: chama `/status` via `host.serviceRequest`, mostra a lista com UI kit, nota/erro em banner, resumo, botão Atualizar e clique abrindo o MR no GitLab. O ícone no menu lateral só existe por causa de `contributes.panel.entry` (a seção `statusSection.source` sozinha não cria ícone na rail).
+- `panel/index.html` + `panel/main.ts` (+ bundle IIFE `panel/main.js`) — painel do ícone na rail, com visual próprio usando os tokens de tema do host (`--oc-*`): marca `!`, título + pill de contagem, linha do projeto, cards de MR (ponto de estado, `!iid`, badge Draft, branches origem → destino, tempo relativo, título, avatar/@autor e `Open ↗` no hover/clique via `host.openUrl`), estados de skeleton/empty/banner, botão de refresh com spinner e polling de 10 s. Consome `GET /mrs` (e `POST /status {id:"refresh"}`) via `host.serviceRequest`; o ícone no menu lateral só existe por causa de `contributes.panel.entry`.
 
 `service/main.js` e `panel/main.js` são bundles gerados (`npm run build`) e devem ser commitados; o OpenChamber nunca compila extensões.
 

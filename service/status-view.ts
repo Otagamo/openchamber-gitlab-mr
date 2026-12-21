@@ -52,7 +52,7 @@ function mrRow(mr: MergeRequest): GuestStatusRow {
 
 /** Build the native Work Status section the app draws from GET /status. */
 export function buildStatusView(input: StatusViewInput): GuestStatusView {
-  const controls = [{ kind: 'button' as const, id: 'refresh', label: 'Atualizar' }];
+  const controls = [{ kind: 'button' as const, id: 'refresh', label: 'Refresh' }];
 
   if (input.kind === 'config') {
     return { rows: [note('config', input.message, 'warning')], controls };
@@ -64,15 +64,15 @@ export function buildStatusView(input: StatusViewInput): GuestStatusView {
   const shown = input.mrs.slice(0, ROWS_SHOWN);
   const rows: GuestStatusRow[] = shown.map(mrRow);
   if (shown.length === 0) {
-    rows.push(note('empty', 'Nenhum merge request aberto neste projeto.', 'muted'));
+    rows.push(note('empty', 'No open merge requests in this project.', 'muted'));
   } else if (input.total != null && input.total > input.mrs.length) {
     if (rows.length < MAX_ROWS) {
-      rows.push(note('more', `+${input.total - input.mrs.length} merge requests abertos no GitLab.`, 'muted'));
+      rows.push(note('more', `+${input.total - input.mrs.length} more open merge requests in GitLab.`, 'muted'));
     }
   }
 
   const count = input.total ?? input.mrs.length;
-  const summary = clip(`${count} aberto${count === 1 ? '' : 's'} · ${input.project}`, SUMMARY_MAX);
+  const summary = clip(`${count} open · ${input.project}`, SUMMARY_MAX);
   return {
     rows: rows.slice(0, MAX_ROWS),
     controls,
