@@ -123,13 +123,47 @@ function fullDate(iso: string): string {
     : '';
 }
 
-function buildCard(mr: MrItem): HTMLButtonElement {
-  const card = el('button', 'mr-card');
-  card.type = 'button';
+function toast(kind: 'info' | 'success' | 'error', message: string): void {
+  void host.toast({ kind, message }).catch(() => {});
+}
+
+function actionButton(
+  label: string,
+  onClick: () => Promise<void>,
+  okMessage: string,
+  primary = false,
+): HTMLButtonElement {
+  const button = el('button', primary ? 'act-btn primary' : 'act-btn', label);
+  button.type = 'button';
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    void (async () => {
+      try {
+        await onClick();
+        toast('success', okMessage);
+      } catch (error) {
+        const message =
+          error instanceof HostRequestError
+            ? `${error.code}: ${error.message}`
+            : error instanceof Error
+              ? error.message
+              : String(error);
+        toast('error', `Action failed: ${message}`);
+      }
+    })();
+  });
+  return button;
+}
+
+function buildCard(mr: MrItem, project: string): HTMLElement {
+  const card = div('mr-card');
   card.dataset.draft = mr.draft ? 'true' : 'false';
-  card.title = 'Open in GitLab';
-  card.setAttribute('aria-label', `Open merge request !${mr.iid} in GitLab: ${mr.title}`);
-  card.addEventListener('click', () => {
+
+  const openButton = el('button', 'mr-open');
+  openButton.type = 'button';
+  openButton.title = 'Open in GitLab';
+  openButton.setAttribute('aria-label', `Open merge request !${mr.iid} in GitLab: ${mr.title}`);
+  openButton.addEventListener('click', () => {
     void host.openUrl(mr.web_url);
   });
 
@@ -154,8 +188,45 @@ function buildCard(mr: MrItem): HTMLButtonElement {
   const avatar = el('span', 'avatar', (mr.author || '?').slice(0, 1).toUpperCase());
   avatar.setAttribute('aria-hidden', 'true');
   meta.append(avatar, el('span', 'author', authorLabel), el('span', 'open-hint', 'Open ↗'));
+  openButton.append(top, title, meta);
 
-  card.append(top, title, meta);
+  const actions = div('mr-actions');
+  const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}\n${mr.web_url}\nBranches: ${mr.source_branch} → ${mr.target_branch}`;
+  actions.append(
+    actionButton(
+      'Ask agent',
+      () => host.compose({ text: reviewPrompt, mode: 'append' }),
+      'Prompt added to chat',
+      true,
+    ),
+    actionButton(
+      'Attach',
+      () =>
+        host.attach({
+          providerId: 'gitlab-mr',
+          id: `!${mr.iid}`,
+          title: `${mr.title} (!${mr.iid})`,
+          url: mr.web_url,
+          kind: 'pull',
+          ...(mr.author ? { author: mr.author } : {}),
+          branches: { head: mr.source_branch, base: mr.target_branch },
+          text: `GitLab merge request !${mr.iid} in ${project}: ${mr.title}`,
+        }),
+      'Attached to chat',
+    ),
+    actionButton('Copy link', () => host.writeClipboard(mr.web_url), 'MR link copied'),
+  );
+  if (mr.source_branch) {
+    actions.append(
+      actionButton(
+        'Copy branch',
+        () => host.writeClipboard(mr.source_branch),
+        `Branch ${mr.source_branch} copied`,
+      ),
+    );
+  }
+
+  card.append(openButton, actions);
   return card;
 }
 
@@ -176,7 +247,7 @@ function renderData(data: Extract<MrResponse, { ok: true }>): void {
 
   const list = div('mr-list');
   list.setAttribute('role', 'list');
-  for (const mr of data.mrs) list.append(buildCard(mr));
+  for (const mr of data.mrs) list.append(buildCard(mr, data.project));
   listRoot.replaceChildren(list);
   listRoot.hidden = false;
 
