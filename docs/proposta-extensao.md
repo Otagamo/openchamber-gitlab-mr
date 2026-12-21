@@ -1,6 +1,6 @@
 # Extensão OpenChamber: Merge Requests do projeto da sessão — proposta
 
-Status: pesquisa concluída e implementação feita/validada em 2026-12-21 (ver Resultado).
+Status: pesquisa concluída e implementação feita/validada em 2026-12-21 (ver Resultado). Observação: a proposta inicial era sem painel/iframe; a implementação final adicionou também um painel mínimo na rail (`panel.entry`) para ter ícone no menu lateral — a seção `statusSection.source` isolada não gera ícone na rail.
 
 ## Resumo da recomendação
 
@@ -160,6 +160,8 @@ Implementado exatamente no desenho acima:
 - Correção descoberta na validação real: o repo local `workplanner-collection` tem `origin` no GitHub e um remote `gitlab` no `gitlab.wefor.com.br`; o resolvedor agora escolhe primeiro o remote cujo host casa com o host configurado, depois origin/upstream/primeiro.
 - Validação real no OpenChamber **2.11.1 desktop** em execução (porta local 57123): pasta instalada via `POST /api/guests`; serviço aprovado (`PUT /api/guests/gitlab-mr/capabilities`); host/token configurados via `PATCH /api/guests/gitlab-mr/settings`; `/status` real pelo serviço devolveu o MR `!6` de `desenvolvimento/workplanner-collection` (título, branch, URL, autor batem com `glab api`); na UI web do próprio OpenChamber a seção **Merge requests** apareceu no Work Status de `workplanner-manager-mcp` (nota de vazio) e de `workplanner-collection` (linha `!6 · deploy/datasource-standalone` com chip e botão Atualizar; clique em Atualizar reexibiu a seção sem erro). Screenshot em `docs/images/work-status-mr.png`.
 - Confirmado em execução: o parser do SDK mapeia `id/name/icon` top-level para `contributes.panel` sem `entry`, mantendo o ícone da seção; `directory`/`locale` chegam em query string ao `/status`; `serviceRequest` avulso também funciona; o serviço é iniciado sob demanda e para ao desabilitar a extensão.
+
+Adição pós-validação: `contributes.panel.entry: panel/index.html` (bundle IIFE `panel/main.js` com o UI kit) para exibir o ícone **GitLab MRs** no menu lateral; o painel chama `host.serviceRequest` em `/status` (GET a cada 10 s + POST refresh), renderiza o resumo, lista clicável (`host.openUrl` no `web_url` do MR), banner de erro/nota e botão Atualizar. Validado ao vivo em 2026-12-21 no OpenChamber 2.11.1: botão "GitLab MRs" presente na rail, painel listou `!6 · deploy/datasource-standalone` de `desenvolvimento/workplanner-collection` com resumo `1 aberto`; em projeto sem repo mostrou o banner "Este projeto não é um repositório Git."; screenshot em `docs/images/rail-panel.png`. `npm run check` continua verde (23 testes; manifest com `panel.entry` validado pelo SDK).
 
 Pendente/limitações conhecidas: seção `source` limita a 16 linhas (15 MRs + nota), um host por vez, apenas MRs abertos; ícone/estado vazio e Work Status em versões anteriores a 2.11.1 não foram testados (a manifest exige >=2.11.1). O serviço `resource-monitor` serviu de prova de que a rota `GET /status` usa query string para `locale`; `directory`/`sessionId` seguem o mesmo caminho.
 

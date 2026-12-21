@@ -2,15 +2,16 @@
 
 Extensão do OpenChamber que mostra, no **Work Status** da sessão, os **merge requests abertos** do projeto GitLab associado ao diretório da sessão.
 
-A seção é desenhada pelo próprio OpenChamber (sem painel/iframe) e alimentada por um serviço local (`contributes.service`) que fala com a API v4 do GitLab.
+A seção do Work Status é desenhada pelo próprio OpenChamber (`statusSection.source`) e há também um **ícone GitLab MRs no menu lateral (rail)** que abre um painel com a mesma lista e links clicáveis para abrir cada MR no GitLab. Tudo é alimentado por um único serviço local (`contributes.service`) que fala com a API v4 do GitLab.
 
 <img src="docs/images/work-status-mr.png" alt="A seção Merge requests no Work Status do OpenChamber mostrando um MR aberto com link para o GitLab" width="640">
+<img src="docs/images/rail-panel.png" alt="O painel GitLab MRs no menu lateral do OpenChamber listando o merge request aberto" width="480">
 
 ## O que faz
 
 - Resolve o remote Git do projeto aberto: prefere um remote cujo host seja o GitLab configurado (útil em repos com `origin` no GitHub + remote `gitlab`), depois o `origin`, depois `upstream`, depois o primeiro.
 - Suporta remotes HTTPS, SSH (`git@host:grupo/projeto.git` e `ssh://...`), subgrupos e worktrees linkados.
-- Lista `state=opened&scope=all` ordenados por `updated_at`, até 15 linhas (limite nativo de 16 linhas da seção no Work Status); mostra `+N` quando há mais e um resumo no cabeçalho recolhido.
+- Lista `state=opened&scope=all` ordenados por `updated_at`, até 15 linhas na seção do Work Status (limite nativo de 16 linhas; mostra `+N` quando há mais e um resumo no cabeçalho recolhido). No painel da rail a lista usa o `mountList` do UI kit, atualiza a cada 10 s e ao clicar abre o MR via `host.openUrl`.
 - Linha do MR: `!iid`, branch de origem, chip com o título que abre o MR no GitLab, selo `Draft` quando rascunho e tooltip com autor e branches.
 - Botão **Atualizar** (controle do Work Status) limpa o cache e relê; cache padrão de 10 s para não consultar o GitLab a cada polling de 5 s.
 - Erros viram notas curtas no painel: sem host/token, host inválido, remote de outro host, projeto não-Git, 401/403/404/429/5xx e falha de rede, sem expor o token.
@@ -46,8 +47,9 @@ Sessão/Work Status ──(GET /status?directory=…&sessionId=…&locale=…)�
 - `service/git-remote.ts` — leitura de `.git/config` (diretório, arquivo de worktree linkado) e parsing de remotes; funções puras testáveis.
 - `service/gitlab.ts` — cliente da API v4 do GitLab (`PRIVATE-TOKEN`, timeout 10 s, sanitização dos campos e mensagens de erro).
 - `service/status-view.ts` — monta `GuestStatusView` dentro dos limites do schema.
+- `panel/index.html` + `panel/main.ts` (+ bundle IIFE `panel/main.js`) — painel do ícone na rail: chama `/status` via `host.serviceRequest`, mostra a lista com UI kit, nota/erro em banner, resumo, botão Atualizar e clique abrindo o MR no GitLab. O ícone no menu lateral só existe por causa de `contributes.panel.entry` (a seção `statusSection.source` sozinha não cria ícone na rail).
 
-`service/main.js` é o bundle gerado (`npm run build`) e deve ser commitado; o OpenChamber nunca compila extensões.
+`service/main.js` e `panel/main.js` são bundles gerados (`npm run build`) e devem ser commitados; o OpenChamber nunca compila extensões.
 
 ## Desenvolvimento
 
@@ -58,9 +60,9 @@ npm run test      # testes unitários e HTTP com servidor real em loopback
 npm run build     # gera service/main.js
 ```
 
-Testes cobrem: parsing de remotes e worktrees, escolha de remote pelo host, cliente GitLab (sucesso, erros HTTP, JSON inválido, timeout, rede) sem vazar token, `GuestStatusView` validada pelo `guestStatusViewSchema` do SDK 2.11.1, manifest validado por `parseManifestJson`, e um servidor HTTP real (auth, health, config, cache, refresh, POST inválido).
+Testes cobrem: parsing de remotes e worktrees, escolha de remote pelo host, cliente GitLab (sucesso, erros HTTP, JSON inválido, timeout, rede) sem vazar token, `GuestStatusView` validada pelo `guestStatusViewSchema` do SDK 2.11.1, manifest validado por `parseManifestJson` (inclui `panel.entry` e `statusSection.source`), e um servidor HTTP real (auth, health, config, cache, refresh, POST inválido). O painel da rail foi validado ao vivo no OpenChamber 2.11.1 (botão "GitLab MRs" no rail, listando o MR `!6` de `desenvolvimento/workplanner-collection`).
 
-Após editar `service/`, rode `npm run build` e reinicie o serviço: desabilite/habilite a extensão em **Settings → Extensions** ou reinicie o OpenChamber (o processo do serviço é de longa duração).
+Após editar `service/` ou `panel/`, rode `npm run build`; para mudanças no manifest, desabilite/habilite a extensão em **Settings → Extensions** (ou recarregue o painel para mudanças só do painel). O serviço é um processo de longa duração: após mudar `service/`, desabilite/habilite a extensão ou reinicie o OpenChamber.
 
 ## Segurança
 
