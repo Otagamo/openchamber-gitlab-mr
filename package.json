@@ -1,0 +1,64 @@
+{
+  "name": "openchamber-gitlab-mr",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Merge requests do projeto GitLab associado à sessão, no Work Status do OpenChamber.",
+  "license": "MIT",
+  "scripts": {
+    "build": "esbuild service/main.ts --bundle --platform=node --format=esm --target=node20 --outfile=service/main.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test service/git-remote.test.ts service/status-view.test.ts service/gitlab.test.ts service/app.test.ts service/manifest.test.ts",
+    "check": "npm run typecheck && npm run build && npm test"
+  },
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.11.1"
+    },
+    "id": "gitlab-mr",
+    "name": "GitLab MRs",
+    "icon": "git-merge-line",
+    "contributes": {
+      "statusSection": {
+        "source": {
+          "path": "/status",
+          "interval": 5000
+        },
+        "title": "Merge requests",
+        "requiresProject": true
+      },
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host"
+      },
+      "settings": [
+        {
+          "title": "GitLab",
+          "fields": [
+            {
+              "id": "host",
+              "type": "text",
+              "label": "GitLab host",
+              "default": "gitlab.com",
+              "description": "Hostname HTTPS do seu GitLab (ex.: gitlab.wefor.com.br)."
+            },
+            {
+              "id": "token",
+              "type": "text",
+              "label": "Access token (read_api)",
+              "secret": true,
+              "description": "Personal access token somente leitura; lido apenas pelo serviço local."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "devDependencies": {
+    "@openchamber/sdk": "2.11.1",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.27.0",
+    "typescript": "^5.9.0"
+  }
+}
