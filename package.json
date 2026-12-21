@@ -20,7 +20,7 @@
     },
     "id": "gitlab-mr",
     "name": "GitLab MRs",
-    "icon": "git-merge-line",
+    "icon": "git-pull-request",
     "contributes": {
       "panel": {
         "entry": "panel/index.html"

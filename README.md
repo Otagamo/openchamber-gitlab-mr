@@ -13,6 +13,7 @@ A seção do Work Status é desenhada pelo próprio OpenChamber (`statusSection.
 - Suporta remotes HTTPS, SSH (`git@host:grupo/projeto.git` e `ssh://...`), subgrupos e worktrees linkados.
 - Lista `state=opened&scope=all` ordenados por `updated_at`, até 15 linhas na seção do Work Status (limite nativo de 16 linhas; mostra `+N` quando há mais e um resumo no cabeçalho recolhido). No painel da rail a lista usa o `mountList` do UI kit, atualiza a cada 10 s e ao clicar abre o MR via `host.openUrl`.
 - Linha do MR: `!iid`, branch de origem, chip com o título que abre o MR no GitLab, selo `Draft` quando rascunho e tooltip com autor e branches.
+- Ícone `git-pull-request` no menu lateral. O painel chama `host.setBadge(count)` para marcar o ícone com o número de MRs abertos (0–999; `null` quando zero/erro). No OpenChamber 2.11.1 a API desenha um **ponto** no ícone e coloca a contagem no tooltip/aria-label (ex.: `GitLab MRs, 1 item`) — não um número visível sobre o ícone. O badge só é atualizado enquanto o frame do painel executa (ao abrir/consultar/polling com o painel aberto) e permanece no ícone depois de fechado; não existe API para atualização contínua com o painel fechado.
 - Botão **Atualizar** (controle do Work Status) limpa o cache e relê; cache padrão de 10 s para não consultar o GitLab a cada polling de 5 s.
 - Erros viram notas curtas no painel: sem host/token, host inválido, remote de outro host, projeto não-Git, 401/403/404/429/5xx e falha de rede, sem expor o token.
 
@@ -77,6 +78,7 @@ Após editar `service/` ou `panel/`, rode `npm run build`; para mudanças no man
 - Host GitLab único por vez; sem seleção de token por host.
 - Apenas MRs abertos (`state=opened`), do projeto do remote; sem filtro por branch da sessão nem MRs fechados/mergeados.
 - `requiresProject` e o índice do Work Status foram conferidos no OpenChamber 2.11.1; versões anteriores não carregam a seção `source`.
+- O badge do ícone na rail (`host.setBadge`) é um ponto visual + contagem no tooltip/aria-label; o OpenChamber 2.11.1 não suporta um contador numérico visível sobre o ícone.
 
 ## Licença
 

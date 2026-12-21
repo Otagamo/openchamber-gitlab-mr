@@ -17,7 +17,7 @@ test('package.json manifest parses with the installed OpenChamber SDK', () => {
     };
   };
   assert.equal(manifest.contributes?.panel?.id, 'gitlab-mr');
-  assert.equal(manifest.contributes?.panel?.icon, 'git-merge-line');
+  assert.equal(manifest.contributes?.panel?.icon, 'git-pull-request');
   assert.equal(manifest.contributes?.panel?.entry, 'panel/index.html');
   assert.equal(manifest.contributes?.statusSection?.source?.path, '/status');
   assert.equal(manifest.contributes?.statusSection?.requiresProject, true);

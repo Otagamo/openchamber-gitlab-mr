@@ -154,6 +154,10 @@ function render(view: GuestStatusView): void {
     });
   }
   list.update({ items });
+
+  const match = /^(\d+)\b/.exec(view.summary ?? '');
+  const count = match ? Number(match[1]) : items.length;
+  void host.setBadge(count > 0 ? Math.min(999, count) : null).catch(() => {});
 }
 
 async function load(clearCache: boolean): Promise<void> {
@@ -163,6 +167,7 @@ async function load(clearCache: boolean): Promise<void> {
     summary.textContent = '';
     showBanner('info', 'Sem projeto aberto.', 'Abra uma sessão com um projeto Git.');
     list?.update({ items: [] });
+    void host.setBadge(null).catch(() => {});
     return;
   }
   setLoading(true);
@@ -198,6 +203,7 @@ async function load(clearCache: boolean): Promise<void> {
     summary.textContent = '';
     showBanner('error', 'Não foi possível ler os merge requests.', message);
     list?.update({ items: [] });
+    void host.setBadge(null).catch(() => {});
   } finally {
     if (current === loadSeq) setLoading(false);
   }

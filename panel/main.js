@@ -3154,6 +3154,10 @@ ${GUEST_UI_LOOK_CSS}`;
       });
     }
     list.update({ items });
+    const match = /^(\d+)\b/.exec(view.summary ?? "");
+    const count = match ? Number(match[1]) : items.length;
+    void host.setBadge(count > 0 ? Math.min(999, count) : null).catch(() => {
+    });
   }
   async function load(clearCache) {
     const current = ++loadSeq;
@@ -3162,6 +3166,8 @@ ${GUEST_UI_LOOK_CSS}`;
       summary.textContent = "";
       showBanner("info", "Sem projeto aberto.", "Abra uma sess\xE3o com um projeto Git.");
       list?.update({ items: [] });
+      void host.setBadge(null).catch(() => {
+      });
       return;
     }
     setLoading(true);
@@ -3190,6 +3196,8 @@ ${GUEST_UI_LOOK_CSS}`;
       summary.textContent = "";
       showBanner("error", "N\xE3o foi poss\xEDvel ler os merge requests.", message);
       list?.update({ items: [] });
+      void host.setBadge(null).catch(() => {
+      });
     } finally {
       if (current === loadSeq) setLoading(false);
     }
