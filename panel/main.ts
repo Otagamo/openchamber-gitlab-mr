@@ -2,10 +2,12 @@ import { connectHost, HostRequestError } from '@openchamber/sdk';
 import type { GuestStatusView, GuestStatusTone } from '@openchamber/sdk';
 import {
   applyHostReady,
+  mountBadge,
   mountBanner,
   mountButton,
   mountList,
   mountSpinner,
+  type BadgeHandle,
   type BannerHandle,
   type BannerTone,
   type ButtonHandle,
@@ -24,6 +26,8 @@ let locale = 'en';
 let loadSeq = 0;
 
 let title: HTMLDivElement;
+let badgeRoot: HTMLDivElement;
+let countBadge: BadgeHandle | null = null;
 let summary: HTMLDivElement;
 let notice: HTMLDivElement;
 let listRoot: HTMLDivElement;
@@ -74,12 +78,26 @@ function setLoading(loading: boolean): void {
   refreshButton.update({ loading });
 }
 
+function setCountBadge(count: number | null): void {
+  countBadge?.dispose();
+  countBadge = null;
+  badgeRoot.replaceChildren();
+  if (count != null && count > 0) {
+    countBadge = mountBadge(badgeRoot, { label: String(Math.min(999, count)), tone: 'info' });
+  }
+}
+
 function buildUi(): void {
   const header = document.createElement('div');
   header.className = 'head';
+  const heading = document.createElement('div');
+  heading.className = 'heading';
   title = document.createElement('div');
   title.className = 'title';
   title.textContent = 'GitLab MRs';
+  badgeRoot = document.createElement('div');
+  badgeRoot.className = 'count';
+  heading.append(title, badgeRoot);
   const buttonRoot = document.createElement('div');
   refreshButton = mountButton(buttonRoot, {
     label: 'Atualizar',
@@ -101,7 +119,7 @@ function buildUi(): void {
       })();
     },
   });
-  header.append(title, buttonRoot);
+  header.append(heading, buttonRoot);
 
   summary = document.createElement('div');
   summary.className = 'summary';
@@ -157,6 +175,7 @@ function render(view: GuestStatusView): void {
 
   const match = /^(\d+)\b/.exec(view.summary ?? '');
   const count = match ? Number(match[1]) : items.length;
+  setCountBadge(count);
   void host.setBadge(count > 0 ? Math.min(999, count) : null).catch(() => {});
 }
 
@@ -167,6 +186,7 @@ async function load(clearCache: boolean): Promise<void> {
     summary.textContent = '';
     showBanner('info', 'Sem projeto aberto.', 'Abra uma sessão com um projeto Git.');
     list?.update({ items: [] });
+    setCountBadge(null);
     void host.setBadge(null).catch(() => {});
     return;
   }
@@ -203,6 +223,7 @@ async function load(clearCache: boolean): Promise<void> {
     summary.textContent = '';
     showBanner('error', 'Não foi possível ler os merge requests.', message);
     list?.update({ items: [] });
+    setCountBadge(null);
     void host.setBadge(null).catch(() => {});
   } finally {
     if (current === loadSeq) setLoading(false);

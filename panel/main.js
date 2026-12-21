@@ -2866,6 +2866,26 @@ ${GUEST_UI_LOOK_CSS}`;
   var applyTone = (node, tone2) => {
     setAttr(node, "data-tone", tone2 && tone2 !== "neutral" ? tone2 : null);
   };
+  var mountBadge = (root2, initial) => {
+    ensureStyle(UI_CSS);
+    let props = initial;
+    const node = el("span", "oc-sdk oc-sdk-badge");
+    root2.append(node);
+    const paint = () => {
+      setText(node, props.label);
+      applyTone(node, props.tone);
+    };
+    paint();
+    return {
+      update: (next) => {
+        props = { ...props, ...next };
+        paint();
+      },
+      dispose: () => {
+        node.remove();
+      }
+    };
+  };
 
   // node_modules/@openchamber/sdk/dist/ui/list.js
   var listCount = 0;
@@ -3038,6 +3058,8 @@ ${GUEST_UI_LOOK_CSS}`;
   var locale = "en";
   var loadSeq = 0;
   var title;
+  var badgeRoot;
+  var countBadge = null;
   var summary;
   var notice;
   var listRoot;
@@ -3082,12 +3104,25 @@ ${GUEST_UI_LOOK_CSS}`;
     if (loading) spinner = mountSpinner(spinnerRoot, { label: "Carregando merge requests" });
     refreshButton.update({ loading });
   }
+  function setCountBadge(count) {
+    countBadge?.dispose();
+    countBadge = null;
+    badgeRoot.replaceChildren();
+    if (count != null && count > 0) {
+      countBadge = mountBadge(badgeRoot, { label: String(Math.min(999, count)), tone: "info" });
+    }
+  }
   function buildUi() {
     const header = document.createElement("div");
     header.className = "head";
+    const heading = document.createElement("div");
+    heading.className = "heading";
     title = document.createElement("div");
     title.className = "title";
     title.textContent = "GitLab MRs";
+    badgeRoot = document.createElement("div");
+    badgeRoot.className = "count";
+    heading.append(title, badgeRoot);
     const buttonRoot = document.createElement("div");
     refreshButton = mountButton(buttonRoot, {
       label: "Atualizar",
@@ -3108,7 +3143,7 @@ ${GUEST_UI_LOOK_CSS}`;
         })();
       }
     });
-    header.append(title, buttonRoot);
+    header.append(heading, buttonRoot);
     summary = document.createElement("div");
     summary.className = "summary";
     const body = document.createElement("div");
@@ -3156,6 +3191,7 @@ ${GUEST_UI_LOOK_CSS}`;
     list.update({ items });
     const match = /^(\d+)\b/.exec(view.summary ?? "");
     const count = match ? Number(match[1]) : items.length;
+    setCountBadge(count);
     void host.setBadge(count > 0 ? Math.min(999, count) : null).catch(() => {
     });
   }
@@ -3166,6 +3202,7 @@ ${GUEST_UI_LOOK_CSS}`;
       summary.textContent = "";
       showBanner("info", "Sem projeto aberto.", "Abra uma sess\xE3o com um projeto Git.");
       list?.update({ items: [] });
+      setCountBadge(null);
       void host.setBadge(null).catch(() => {
       });
       return;
@@ -3196,6 +3233,7 @@ ${GUEST_UI_LOOK_CSS}`;
       summary.textContent = "";
       showBanner("error", "N\xE3o foi poss\xEDvel ler os merge requests.", message);
       list?.update({ items: [] });
+      setCountBadge(null);
       void host.setBadge(null).catch(() => {
       });
     } finally {
