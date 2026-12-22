@@ -5,6 +5,7 @@ import { guestStatusViewSchema } from "@openchamber/sdk/schemas";
 import {
   createStatusService,
   normalizeHost,
+  parseDisplayConfig,
   type StatusServiceOptions,
 } from "./app.ts";
 import type { ProjectResolution } from "./git-remote.ts";
@@ -21,9 +22,11 @@ type TestServiceOptions = Partial<StatusServiceOptions> & {
 async function startService(options: TestServiceOptions = {}) {
   let now = 1_000_000;
   const fetchCalls: string[] = [];
-  const settings = options.settings ?? {
+  const settings = {
     host: "gitlab.wefor.com.br",
     token: PAT,
+    "display-scope": "current",
+    ...(options.settings ?? {}),
   };
   const resolved: ProjectResolution = options.resolved ?? {
     ok: true,
@@ -65,6 +68,7 @@ async function startService(options: TestServiceOptions = {}) {
     stateStore: options.stateStore,
     notify: options.notify,
     getWatchDirectories: options.getWatchDirectories,
+    getDisplayDirectories: options.getDisplayDirectories,
     watchHeartbeatMs: options.watchHeartbeatMs,
   });
 
@@ -299,14 +303,19 @@ test("panel /mrs endpoint returns structured merge requests and failures", async
   const panel = await req(svc.base, `/mrs?directory=${DIR}`);
   assert.equal(panel.status, 200);
   assert.equal(panel.body.ok, true);
-  assert.equal(panel.body.project, "desenvolvimento/app");
+  assert.equal(panel.body.scope, "current");
+  assert.equal(panel.body.checked, 1);
   assert.equal(panel.body.total, 1);
-  assert.equal(panel.body.mrs.length, 1);
-  assert.equal(panel.body.mrs[0].iid, 12);
-  assert.equal(panel.body.mrs[0].title, "Fix login");
-  assert.equal(panel.body.mrs[0].source_branch, "feature/login");
-  assert.equal(panel.body.mrs[0].target_branch, "main");
-  assert.equal(panel.body.mrs[0].draft, false);
+  assert.deepEqual(panel.body.warnings, []);
+  assert.equal(panel.body.projects.length, 1);
+  assert.equal(panel.body.projects[0].project, "desenvolvimento/app");
+  assert.equal(panel.body.projects[0].total, 1);
+  assert.equal(panel.body.projects[0].mrs.length, 1);
+  assert.equal(panel.body.projects[0].mrs[0].iid, 12);
+  assert.equal(panel.body.projects[0].mrs[0].title, "Fix login");
+  assert.equal(panel.body.projects[0].mrs[0].source_branch, "feature/login");
+  assert.equal(panel.body.projects[0].mrs[0].target_branch, "main");
+  assert.equal(panel.body.projects[0].mrs[0].draft, false);
   assert.ok(!panel.text.includes(PAT));
   assert.ok(!panel.text.includes(SERVICE_TOKEN));
 
@@ -339,6 +348,214 @@ test("panel /mrs reports configuration and API failures", async (t) => {
   assert.equal(serverError.body.ok, false);
   assert.equal(serverError.body.kind, "error");
   assert.match(serverError.body.message, /GitLab answered HTTP 500/);
+});
+
+test("parseDisplayConfig defaults to recent sessions and validates options", () => {
+  assert.deepEqual(parseDisplayConfig({}), {
+    scope: "recent",
+    recentHours: 24,
+    recentWindowMs: 24 * 60 * 60 * 1000,
+  });
+  assert.deepEqual(parseDisplayConfig({ "display-scope": "running" }), {
+    scope: "running",
+    recentHours: 24,
+    recentWindowMs: 24 * 60 * 60 * 1000,
+  });
+  assert.deepEqual(parseDisplayConfig({ "display-scope": "all", "display-recent-hours": "72" }), {
+    scope: "all",
+    recentHours: 72,
+    recentWindowMs: 72 * 60 * 60 * 1000,
+  });
+  assert.deepEqual(parseDisplayConfig({ "display-scope": "current", "display-recent-hours": "7" }), {
+    scope: "current",
+    recentHours: 24,
+    recentWindowMs: 24 * 60 * 60 * 1000,
+  });
+  assert.equal(parseDisplayConfig({ "display-scope": "bogus" }).scope, "recent");
+});
+
+test("multi-project display resolves scopes, dedupes projects and serves panel and status", async (t) => {
+  const scopeCalls: Array<{ scope: string; recentMs: number }> = [];
+  const fetchCalls: string[] = [];
+  const resolveProject = async (directory: string | null | undefined): Promise<ProjectResolution> => {
+    if (directory === "C:\\Projetos\\a" || directory === "C:\\Projetos\\a-wt") {
+      return { ok: true, host: "gitlab.wefor.com.br", project: "desenvolvimento/a", remote: "origin" };
+    }
+    if (directory === "C:\\Projetos\\b") {
+      return { ok: true, host: "gitlab.wefor.com.br", project: "grupo/b", remote: "origin" };
+    }
+    if (directory === "C:\\Projetos\\gh") {
+      return { ok: true, host: "github.com", project: "desenvolvimento/a", remote: "origin" };
+    }
+    return { ok: false, reason: "not-a-repo" };
+  };
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    fetchCalls.push(url.toString());
+    const match = /\/projects\/([^/]+)\/merge_requests/.exec(url.pathname);
+    const project = decodeURIComponent(match?.[1] ?? "");
+    const rows =
+      project === "desenvolvimento/a"
+        ? [
+            { iid: 1, title: "A one", web_url: "https://gitlab.wefor.com.br/desenvolvimento/a/-/merge_requests/1", source_branch: "feat/1", target_branch: "main", draft: false, author: { username: "otagamo" }, updated_at: "2026-12-21T10:00:00Z" },
+            { iid: 2, title: "A two", web_url: "https://gitlab.wefor.com.br/desenvolvimento/a/-/merge_requests/2", source_branch: "feat/2", target_branch: "main", draft: false, author: { username: "otagamo" }, updated_at: "2026-12-21T11:00:00Z" },
+          ]
+        : project === "grupo/b"
+          ? [
+              { iid: 5, title: "B five", web_url: "https://gitlab.wefor.com.br/grupo/b/-/merge_requests/5", source_branch: "feat/5", target_branch: "main", draft: false, author: { username: "otagamo" }, updated_at: "2026-12-21T12:00:00Z" },
+            ]
+          : [];
+    return new Response(JSON.stringify(rows), { status: 200, headers: { "x-total": String(rows.length) } });
+  }) as typeof fetch;
+
+  const svc = await startService({
+    settings: {
+      "display-scope": "recent",
+      "display-recent-hours": "72",
+      "notify-scope": "off",
+    },
+    fetchImpl,
+    resolveProject,
+    getDisplayDirectories: async (scope, recentMs) => {
+      scopeCalls.push({ scope, recentMs });
+      return [
+        "C:\\Projetos\\a-wt",
+        "C:\\Projetos\\a",
+        "C:\\Projetos\\b",
+        "C:\\Projetos\\gh",
+        "C:\\Projetos\\notgit",
+      ];
+    },
+  });
+  t.after(() => svc.close());
+
+  const panel = await req(svc.base, "/mrs");
+  assert.equal(panel.status, 200);
+  assert.equal(panel.body.ok, true);
+  assert.equal(panel.body.scope, "recent");
+  assert.equal(panel.body.checked, 2);
+  assert.equal(panel.body.total, 3);
+  assert.deepEqual(panel.body.warnings, []);
+  assert.deepEqual(panel.body.projects.map((group: { project: string }) => group.project), [
+    "desenvolvimento/a",
+    "grupo/b",
+  ]);
+  assert.equal(panel.body.projects[0].mrs.length, 2);
+  assert.equal(panel.body.projects[1].mrs[0].iid, 5);
+  assert.deepEqual(scopeCalls, [{ scope: "recent", recentMs: 72 * 60 * 60 * 1000 }]);
+  assert.equal(fetchCalls.length, 2);
+  assert.ok(!panel.text.includes(PAT));
+  assert.ok(!panel.text.includes(SERVICE_TOKEN));
+
+  const status = await req(svc.base, `/status?directory=${DIR}`);
+  assert.equal(status.status, 200);
+  assert.equal(guestStatusViewSchema.safeParse(status.body).success, true);
+  assert.equal(status.body.summary, "3 open · 2 projects");
+  const lines = status.body.rows.filter((row: { kind: string }) => row.kind === "line");
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0].label, "!5 · b");
+  assert.equal(lines[1].label, "!2 · a");
+  assert.equal(fetchCalls.length, 2);
+
+  svc.advance(10_001);
+  await req(svc.base, "/mrs");
+  assert.equal(fetchCalls.length, 2);
+
+  const running = await startService({
+    settings: { "display-scope": "running", "notify-scope": "off" },
+    fetchImpl,
+    resolveProject,
+    getDisplayDirectories: async (scope, recentMs) => {
+      scopeCalls.push({ scope, recentMs });
+      return ["C:\\Projetos\\b"];
+    },
+  });
+  t.after(() => running.close());
+  const runningPanel = await req(running.base, `/mrs?directory=${DIR}`);
+  assert.equal(runningPanel.body.ok, true);
+  assert.equal(runningPanel.body.scope, "running");
+  assert.equal(runningPanel.body.checked, 1);
+  assert.deepEqual(runningPanel.body.projects.map((group: { project: string }) => group.project), ["grupo/b"]);
+  assert.deepEqual(scopeCalls.at(-1), { scope: "running", recentMs: 24 * 60 * 60 * 1000 });
+});
+
+test("multi-project display reports partial failures and falls back to the current project", async (t) => {
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    const project = decodeURIComponent(/\/projects\/([^/]+)\/merge_requests/.exec(url.pathname)?.[1] ?? "");
+    if (project === "desenvolvimento/broken") return new Response("oops", { status: 500 });
+    return new Response(
+      JSON.stringify([
+        { iid: 3, title: "OK", web_url: "https://gitlab.wefor.com.br/desenvolvimento/ok/-/merge_requests/3", source_branch: "feat/3", target_branch: "main", draft: false, author: { username: "otagamo" } },
+      ]),
+      { status: 200, headers: { "x-total": "1" } },
+    );
+  }) as typeof fetch;
+  const resolveProject = async (directory: string | null | undefined): Promise<ProjectResolution> => {
+    if (directory === "C:\\Projetos\\broken") return { ok: true, host: "gitlab.wefor.com.br", project: "desenvolvimento/broken", remote: "origin" };
+    if (directory === "C:\\Projetos\\ok") return { ok: true, host: "gitlab.wefor.com.br", project: "desenvolvimento/ok", remote: "origin" };
+    if (directory === "C:\\Projetos\\app") return { ok: true, host: "gitlab.wefor.com.br", project: "desenvolvimento/app", remote: "origin" };
+    return { ok: false, reason: "not-a-repo" };
+  };
+
+  const partial = await startService({
+    settings: { "display-scope": "all", "notify-scope": "off" },
+    fetchImpl,
+    resolveProject,
+    getDisplayDirectories: async () => ["C:\\Projetos\\broken", "C:\\Projetos\\ok"],
+  });
+  t.after(() => partial.close());
+  const panel = await req(partial.base, "/mrs");
+  assert.equal(panel.body.ok, true);
+  assert.equal(panel.body.scope, "all");
+  assert.equal(panel.body.checked, 2);
+  assert.equal(panel.body.projects.length, 1);
+  assert.equal(panel.body.projects[0].project, "desenvolvimento/ok");
+  assert.equal(panel.body.warnings.length, 1);
+  assert.match(panel.body.warnings[0], /desenvolvimento\/broken: GitLab answered HTTP 500/);
+  const status = await req(partial.base, `/status?directory=${DIR}`);
+  assert.equal(guestStatusViewSchema.safeParse(status.body).success, true);
+  assert.ok(status.body.rows.some((row: { kind: string; id?: string }) => row.kind === "note" && row.id === "warning-0"));
+
+  const allFail = await startService({
+    settings: { "display-scope": "all", "notify-scope": "off" },
+    fetchImpl: (async () => new Response("oops", { status: 500 })) as typeof fetch,
+    resolveProject,
+    getDisplayDirectories: async () => ["C:\\Projetos\\broken"],
+  });
+  t.after(() => allFail.close());
+  const failed = await req(allFail.base, "/mrs");
+  assert.equal(failed.body.ok, false);
+  assert.equal(failed.body.kind, "error");
+  assert.match(failed.body.message, /GitLab answered HTTP 500/);
+
+  const offline = await startService({
+    settings: { "display-scope": "recent", "notify-scope": "off" },
+    fetchImpl,
+    resolveProject,
+    getDisplayDirectories: async () => {
+      throw new Error("OpenCode offline");
+    },
+  });
+  t.after(() => offline.close());
+  const fallback = await req(offline.base, `/mrs?directory=${DIR}`);
+  assert.equal(fallback.body.ok, true);
+  assert.equal(fallback.body.checked, 1);
+  assert.equal(fallback.body.projects[0].project, "desenvolvimento/app");
+  assert.match(fallback.body.warnings[0], /Could not list projects from OpenCode: OpenCode offline/);
+
+  const empty = await startService({
+    settings: { "display-scope": "all", "notify-scope": "off" },
+    fetchImpl,
+    resolveProject,
+    getDisplayDirectories: async () => ["C:\\Projetos\\notgit"],
+  });
+  t.after(() => empty.close());
+  const none = await req(empty.base, "/mrs");
+  assert.equal(none.body.ok, true);
+  assert.equal(none.body.checked, 0);
+  assert.deepEqual(none.body.projects, []);
+  assert.equal(none.body.total, 0);
 });
 
 test("watch check baselines projects silently and notifies only new merge requests", async (t) => {

@@ -2876,6 +2876,7 @@ ${GUEST_UI_LOOK_CSS}`;
   var projectRow;
   var projectLabel;
   var notice;
+  var warningRoot;
   var emptyRoot;
   var skeletonRoot;
   var listRoot;
@@ -2899,6 +2900,25 @@ ${GUEST_UI_LOOK_CSS}`;
     banner?.dispose();
     banner = null;
     notice.replaceChildren();
+  }
+  function clearWarnings() {
+    if (!warningRoot) return;
+    warningRoot.replaceChildren();
+    warningRoot.hidden = true;
+  }
+  function renderWarnings(warnings) {
+    clearWarnings();
+    if (warnings.length === 0) return;
+    for (const warning of warnings) {
+      warningRoot.append(el2("div", "warning-item", warning));
+    }
+    warningRoot.hidden = false;
+  }
+  function scopeLabel(scope) {
+    if (scope === "running") return "running sessions";
+    if (scope === "recent") return "recent sessions";
+    if (scope === "all") return "all projects";
+    return "current project";
   }
   function hideContent() {
     emptyRoot.hidden = true;
@@ -3042,22 +3062,51 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     clearBanner();
     hideContent();
     skeletonRoot.hidden = true;
-    projectLabel.textContent = data.project;
-    projectRow.title = data.project;
-    projectRow.hidden = false;
-    const total = data.total ?? data.mrs.length;
-    setBadge(total);
-    if (data.mrs.length === 0) {
-      showEmpty("No open merge requests", `Everything is up to date in ${data.project}.`);
+    renderWarnings(data.warnings ?? []);
+    if (data.scope === "current") {
+      const group = data.projects[0];
+      projectLabel.textContent = group?.project ?? "";
+      projectRow.title = group?.project ?? "";
+      projectRow.hidden = !group;
+    } else {
+      projectLabel.textContent = `${data.checked} project${data.checked === 1 ? "" : "s"} \xB7 ${scopeLabel(data.scope)}`;
+      projectRow.title = projectLabel.textContent;
+      projectRow.hidden = false;
+    }
+    setBadge(data.total);
+    const groups = data.projects.filter((group) => group.mrs.length > 0);
+    if (groups.length === 0) {
+      const current = data.projects[0]?.project;
+      const body = data.checked === 0 ? `No GitLab projects matched ${scopeLabel(data.scope)}.` : data.scope === "current" ? `Everything is up to date in ${current ?? "this project"}.` : `Everything is up to date across ${data.checked} project${data.checked === 1 ? "" : "s"}.`;
+      showEmpty("No open merge requests", body);
       return;
     }
     const list = div("mr-list");
     list.setAttribute("role", "list");
-    for (const mr of data.mrs) list.append(buildCard(mr, data.project));
+    let shown = 0;
+    for (const group of groups) {
+      const section = div("project-group");
+      if (data.scope !== "current" || groups.length > 1) {
+        const head = div("group-head");
+        const icon2 = el2("span", "group-icon");
+        icon2.innerHTML = REPO_ICON;
+        const name = el2("span", "group-project", group.project);
+        name.title = group.project;
+        head.append(icon2, name, el2("span", "group-count", String(group.total ?? group.mrs.length)));
+        section.append(head);
+      }
+      const cards = div("group-cards");
+      for (const mr of group.mrs) {
+        cards.append(buildCard(mr, group.project));
+        shown += 1;
+      }
+      section.append(cards);
+      list.append(section);
+    }
     listRoot.replaceChildren(list);
     listRoot.hidden = false;
-    if (data.total != null && data.total > data.mrs.length) {
-      moreNote.textContent = `+${data.total - data.mrs.length} more open in GitLab`;
+    if (data.total > shown) {
+      moreNote.textContent = `+${data.total - shown} more open in GitLab`;
       moreNote.hidden = false;
     }
   }
@@ -3085,6 +3134,8 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     projectRow.append(projectLabel);
     const body = div("body");
     notice = div("notice");
+    warningRoot = div("warnings");
+    warningRoot.hidden = true;
     emptyRoot = div("empty-host");
     skeletonRoot = div("skeleton-wrap");
     skeletonRoot.hidden = true;
@@ -3093,15 +3144,16 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     listRoot.hidden = true;
     moreNote = div("more-note");
     moreNote.hidden = true;
-    body.append(notice, emptyRoot, skeletonRoot, listRoot, moreNote);
+    body.append(notice, warningRoot, emptyRoot, skeletonRoot, listRoot, moreNote);
     root.replaceChildren(header, projectRow, body);
     window.setInterval(() => {
-      if (directory && !inFlight && !document.hidden) void load();
+      if (!inFlight && !document.hidden) void load();
     }, 1e4);
   }
   function resetForDirectory() {
     hasRendered = false;
     clearBanner();
+    clearWarnings();
     hideContent();
     projectRow.hidden = true;
     projectLabel.textContent = "";
@@ -3122,11 +3174,6 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
   async function load() {
     const current = ++loadSeq;
     clearBanner();
-    if (!directory) {
-      resetForDirectory();
-      showEmpty("No project open", "Open a session with a Git repository to see its merge requests.");
-      return;
-    }
     inFlight = true;
     if (hasRendered) {
       setRefreshing(true);
@@ -3138,7 +3185,7 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
       const result = await host.serviceRequest({
         method: "GET",
         path: "/mrs",
-        query: { directory, locale }
+        query: directory ? { directory, locale } : { locale }
       });
       if (current !== loadSeq) return;
       if (result.status !== 200 || typeof result.body !== "string") {

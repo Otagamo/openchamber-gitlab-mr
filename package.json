@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Merge requests do projeto GitLab associado à sessão, no Work Status do OpenChamber.",
+  "description": "Merge requests from GitLab projects of current, running or recent sessions, shown in OpenChamber.",
   "license": "MIT",
   "scripts": {
     "build": "npm run build:service && npm run build:panel",
@@ -61,6 +61,61 @@
               "label": "Access token (read_api)",
               "secret": true,
               "description": "Read-only personal access token; read only by the local service."
+            }
+          ]
+        },
+        {
+          "title": "Merge requests",
+          "fields": [
+            {
+              "id": "display-scope",
+              "type": "select",
+              "label": "Projects shown",
+              "default": "recent",
+              "options": [
+                {
+                  "value": "current",
+                  "label": "Current project only"
+                },
+                {
+                  "value": "running",
+                  "label": "Projects with running sessions"
+                },
+                {
+                  "value": "recent",
+                  "label": "Projects with recent sessions"
+                },
+                {
+                  "value": "all",
+                  "label": "All registered projects"
+                }
+              ],
+              "description": "Which projects feed the Work Status section and the GitLab MRs panel."
+            },
+            {
+              "id": "display-recent-hours",
+              "type": "select",
+              "label": "Recent session window",
+              "default": "24",
+              "options": [
+                {
+                  "value": "1",
+                  "label": "Last hour"
+                },
+                {
+                  "value": "24",
+                  "label": "Last 24 hours"
+                },
+                {
+                  "value": "72",
+                  "label": "Last 3 days"
+                },
+                {
+                  "value": "168",
+                  "label": "Last 7 days"
+                }
+              ],
+              "description": "How far back a session counts as recent when showing recent sessions."
             }
           ]
         },

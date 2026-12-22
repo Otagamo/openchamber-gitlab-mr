@@ -12,8 +12,23 @@ type MrItem = {
   updated_at: string;
 };
 
+type Scope = 'current' | 'running' | 'recent' | 'all';
+
+type ProjectGroup = {
+  project: string;
+  mrs: MrItem[];
+  total: number | null;
+};
+
 type MrResponse =
-  | { ok: true; project: string; mrs: MrItem[]; total: number | null }
+  | {
+      ok: true;
+      scope: Scope;
+      projects: ProjectGroup[];
+      checked: number;
+      total: number;
+      warnings: string[];
+    }
   | { ok: false; message: string; kind: 'config' | 'error' };
 
 const host = connectHost();
@@ -31,6 +46,7 @@ let refreshButton: HTMLButtonElement;
 let projectRow: HTMLDivElement;
 let projectLabel: HTMLSpanElement;
 let notice: HTMLDivElement;
+let warningRoot: HTMLDivElement;
 let emptyRoot: HTMLDivElement;
 let skeletonRoot: HTMLDivElement;
 let listRoot: HTMLDivElement;
@@ -65,6 +81,28 @@ function clearBanner(): void {
   banner?.dispose();
   banner = null;
   notice.replaceChildren();
+}
+
+function clearWarnings(): void {
+  if (!warningRoot) return;
+  warningRoot.replaceChildren();
+  warningRoot.hidden = true;
+}
+
+function renderWarnings(warnings: string[]): void {
+  clearWarnings();
+  if (warnings.length === 0) return;
+  for (const warning of warnings) {
+    warningRoot.append(el('div', 'warning-item', warning));
+  }
+  warningRoot.hidden = false;
+}
+
+function scopeLabel(scope: Scope): string {
+  if (scope === 'running') return 'running sessions';
+  if (scope === 'recent') return 'recent sessions';
+  if (scope === 'all') return 'all projects';
+  return 'current project';
 }
 
 function hideContent(): void {
@@ -234,25 +272,59 @@ function renderData(data: Extract<MrResponse, { ok: true }>): void {
   clearBanner();
   hideContent();
   skeletonRoot.hidden = true;
-  projectLabel.textContent = data.project;
-  projectRow.title = data.project;
-  projectRow.hidden = false;
+  renderWarnings(data.warnings ?? []);
+  if (data.scope === 'current') {
+    const group = data.projects[0];
+    projectLabel.textContent = group?.project ?? '';
+    projectRow.title = group?.project ?? '';
+    projectRow.hidden = !group;
+  } else {
+    projectLabel.textContent = `${data.checked} project${data.checked === 1 ? '' : 's'} · ${scopeLabel(data.scope)}`;
+    projectRow.title = projectLabel.textContent;
+    projectRow.hidden = false;
+  }
+  setBadge(data.total);
 
-  const total = data.total ?? data.mrs.length;
-  setBadge(total);
-  if (data.mrs.length === 0) {
-    showEmpty('No open merge requests', `Everything is up to date in ${data.project}.`);
+  const groups = data.projects.filter((group) => group.mrs.length > 0);
+  if (groups.length === 0) {
+    const current = data.projects[0]?.project;
+    const body =
+      data.checked === 0
+        ? `No GitLab projects matched ${scopeLabel(data.scope)}.`
+        : data.scope === 'current'
+          ? `Everything is up to date in ${current ?? 'this project'}.`
+          : `Everything is up to date across ${data.checked} project${data.checked === 1 ? '' : 's'}.`;
+    showEmpty('No open merge requests', body);
     return;
   }
 
   const list = div('mr-list');
   list.setAttribute('role', 'list');
-  for (const mr of data.mrs) list.append(buildCard(mr, data.project));
+  let shown = 0;
+  for (const group of groups) {
+    const section = div('project-group');
+    if (data.scope !== 'current' || groups.length > 1) {
+      const head = div('group-head');
+      const icon = el('span', 'group-icon');
+      icon.innerHTML = REPO_ICON;
+      const name = el('span', 'group-project', group.project);
+      name.title = group.project;
+      head.append(icon, name, el('span', 'group-count', String(group.total ?? group.mrs.length)));
+      section.append(head);
+    }
+    const cards = div('group-cards');
+    for (const mr of group.mrs) {
+      cards.append(buildCard(mr, group.project));
+      shown += 1;
+    }
+    section.append(cards);
+    list.append(section);
+  }
   listRoot.replaceChildren(list);
   listRoot.hidden = false;
 
-  if (data.total != null && data.total > data.mrs.length) {
-    moreNote.textContent = `+${data.total - data.mrs.length} more open in GitLab`;
+  if (data.total > shown) {
+    moreNote.textContent = `+${data.total - shown} more open in GitLab`;
     moreNote.hidden = false;
   }
 }
@@ -284,6 +356,8 @@ function buildUi(): void {
 
   const body = div('body');
   notice = div('notice');
+  warningRoot = div('warnings');
+  warningRoot.hidden = true;
   emptyRoot = div('empty-host');
   skeletonRoot = div('skeleton-wrap');
   skeletonRoot.hidden = true;
@@ -292,17 +366,18 @@ function buildUi(): void {
   listRoot.hidden = true;
   moreNote = div('more-note');
   moreNote.hidden = true;
-  body.append(notice, emptyRoot, skeletonRoot, listRoot, moreNote);
+  body.append(notice, warningRoot, emptyRoot, skeletonRoot, listRoot, moreNote);
   root.replaceChildren(header, projectRow, body);
 
   window.setInterval(() => {
-    if (directory && !inFlight && !document.hidden) void load();
+    if (!inFlight && !document.hidden) void load();
   }, 10_000);
 }
 
 function resetForDirectory(): void {
   hasRendered = false;
   clearBanner();
+  clearWarnings();
   hideContent();
   projectRow.hidden = true;
   projectLabel.textContent = '';
@@ -326,12 +401,6 @@ async function refresh(): Promise<void> {
 async function load(): Promise<void> {
   const current = ++loadSeq;
   clearBanner();
-  if (!directory) {
-    resetForDirectory();
-    showEmpty('No project open', 'Open a session with a Git repository to see its merge requests.');
-    return;
-  }
-
   inFlight = true;
   if (hasRendered) {
     setRefreshing(true);
@@ -344,7 +413,7 @@ async function load(): Promise<void> {
     const result = await host.serviceRequest({
       method: 'GET',
       path: '/mrs',
-      query: { directory, locale },
+      query: directory ? { directory, locale } : { locale },
     });
     if (current !== loadSeq) return;
     if (result.status !== 200 || typeof result.body !== 'string') {

@@ -40,7 +40,23 @@ test('package.json manifest parses with the installed OpenChamber SDK', () => {
   assert.deepEqual(fields.map((field) => field.id), ['host', 'token']);
   assert.equal(fields[1]?.secret, true);
 
-  const notifications = manifest.contributes?.settings?.[1];
+  const display = manifest.contributes?.settings?.[1];
+  assert.equal(display?.title, 'Merge requests');
+  const displayFields = display?.fields ?? [];
+  assert.deepEqual(displayFields.map((field) => field.id), ['display-scope', 'display-recent-hours']);
+  assert.equal(displayFields[0]?.type, 'select');
+  assert.equal(displayFields[0]?.default, 'recent');
+  assert.deepEqual(displayFields[0]?.options?.map((option) => option.value), [
+    'current',
+    'running',
+    'recent',
+    'all',
+  ]);
+  assert.equal(displayFields[1]?.type, 'select');
+  assert.equal(displayFields[1]?.default, '24');
+  assert.deepEqual(displayFields[1]?.options?.map((option) => option.value), ['1', '24', '72', '168']);
+
+  const notifications = manifest.contributes?.settings?.[2];
   assert.equal(notifications?.title, 'Notifications');
   const watchFields = notifications?.fields ?? [];
   assert.deepEqual(watchFields.map((field) => field.id), ['notify-scope', 'notify-interval']);

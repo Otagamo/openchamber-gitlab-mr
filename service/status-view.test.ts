@@ -21,9 +21,10 @@ function mr(iid: number, overrides: Partial<MergeRequest> = {}): MergeRequest {
 test('ok view lists merge requests, draft state and summary', () => {
   const view = buildStatusView({
     kind: 'ok',
-    project: 'group/proj',
-    mrs: [mr(12, { draft: true, title: 'WIP: fix login' }), mr(7)],
-    total: 2,
+    scope: 'current',
+    projects: [
+      { project: 'group/proj', mrs: [mr(12, { draft: true, title: 'WIP: fix login' }), mr(7)], total: 2 },
+    ],
   });
   assert.equal(guestStatusViewSchema.safeParse(view).success, true);
   assert.equal(view.rows.length, 2);
@@ -44,16 +45,25 @@ test('ok view lists merge requests, draft state and summary', () => {
 });
 
 test('ok view shows an empty note when there are no merge requests', () => {
-  const view = buildStatusView({ kind: 'ok', project: 'group/proj', mrs: [], total: 0 });
+  const view = buildStatusView({
+    kind: 'ok',
+    scope: 'current',
+    projects: [{ project: 'group/proj', mrs: [], total: 0 }],
+  });
   assert.equal(guestStatusViewSchema.safeParse(view).success, true);
   assert.equal(view.rows.length, 1);
   assert.equal(view.rows[0]?.kind, 'note');
+  assert.match(view.rows[0]?.kind === 'note' ? view.rows[0].text : '', /No open merge requests in this project/);
   assert.equal(view.summary, '0 open · group/proj');
 });
 
 test('ok view caps rows at 16 and reports hidden merge requests', () => {
   const mrs = Array.from({ length: 15 }, (_, index) => mr(index + 1));
-  const view = buildStatusView({ kind: 'ok', project: 'group/proj', mrs, total: 42 });
+  const view = buildStatusView({
+    kind: 'ok',
+    scope: 'current',
+    projects: [{ project: 'group/proj', mrs, total: 42 }],
+  });
   assert.equal(guestStatusViewSchema.safeParse(view).success, true);
   assert.equal(view.rows.length, 16);
   const last = view.rows[15];
@@ -65,9 +75,14 @@ test('ok view truncates long text to schema limits', () => {
   const longTitle = 'T'.repeat(400);
   const view = buildStatusView({
     kind: 'ok',
-    project: 'group/'.repeat(20),
-    mrs: [mr(1, { title: longTitle, source_branch: 'b'.repeat(100), author: 'a'.repeat(100) })],
-    total: 1,
+    scope: 'current',
+    projects: [
+      {
+        project: 'group/'.repeat(20),
+        mrs: [mr(1, { title: longTitle, source_branch: 'b'.repeat(100), author: 'a'.repeat(100) })],
+        total: 1,
+      },
+    ],
   });
   assert.equal(guestStatusViewSchema.safeParse(view).success, true);
   const row = view.rows[0];
@@ -78,6 +93,63 @@ test('ok view truncates long text to schema limits', () => {
     assert.ok((row.content.chips[0]?.label ?? '').length <= statusViewLimits.LABEL_MAX);
   }
   assert.ok((view.summary ?? '').length <= statusViewLimits.SUMMARY_MAX);
+});
+
+test('multi-project view sorts by update, tags projects and keeps row ids unique', () => {
+  const view = buildStatusView({
+    kind: 'ok',
+    scope: 'recent',
+    checked: 2,
+    warnings: ['group/b: GitLab rate-limited requests.'],
+    projects: [
+      {
+        project: 'group/alpha',
+        mrs: [mr(1, { updated_at: '2026-12-20T10:00:00Z' })],
+        total: 1,
+      },
+      {
+        project: 'group/workplanner-beta',
+        mrs: [mr(2, { updated_at: '2026-12-21T10:00:00Z' })],
+        total: 3,
+      },
+    ],
+  });
+  assert.equal(guestStatusViewSchema.safeParse(view).success, true);
+  assert.equal(view.summary, '4 open · 2 projects');
+  const lines = view.rows.filter((row) => row.kind === 'line');
+  assert.equal(lines.length, 2);
+  assert.match(lines[0]!.label, /^!2 · workplanner-beta$/);
+  assert.match(lines[0]!.id, /^mr-2-/);
+  assert.match(lines[1]!.label, /^!1 · alpha$/);
+  assert.notEqual(lines[0]!.id, lines[1]!.id);
+  assert.match(lines[0]!.tooltip ?? '', /^group\/workplanner-beta — /);
+  const notes = view.rows.filter((row) => row.kind === 'note');
+  assert.ok(notes.some((row) => row.id === 'more' && /\+2 more open/.test(row.text)));
+  assert.ok(notes.some((row) => row.id === 'warning-0' && /rate-limited/.test(row.text)));
+});
+
+test('multi-project empty notes follow the configured scope', () => {
+  const emptyProjects = buildStatusView({ kind: 'ok', scope: 'running', projects: [], checked: 0 });
+  assert.equal(guestStatusViewSchema.safeParse(emptyProjects).success, true);
+  assert.equal(emptyProjects.rows[0]?.kind, 'note');
+  if (emptyProjects.rows[0]?.kind === 'note') {
+    assert.equal(emptyProjects.rows[0].text, 'No GitLab projects with running sessions.');
+  }
+  assert.equal(emptyProjects.summary, '0 open · running sessions');
+
+  const emptySelected = buildStatusView({
+    kind: 'ok',
+    scope: 'recent',
+    checked: 2,
+    projects: [
+      { project: 'g/a', mrs: [], total: 0 },
+      { project: 'g/b', mrs: [], total: 0 },
+    ],
+  });
+  assert.equal(emptySelected.rows[0]?.kind, 'note');
+  if (emptySelected.rows[0]?.kind === 'note') {
+    assert.equal(emptySelected.rows[0].text, 'No open merge requests in the selected projects.');
+  }
 });
 
 test('config and error views are valid schema notes with a refresh control', () => {

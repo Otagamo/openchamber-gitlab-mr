@@ -468,21 +468,37 @@ function clip(value, max) {
 function note(id, text, tone) {
   return { kind: "note", id, text: clip(text, NOTE_MAX), tone };
 }
-function mrRow(mr) {
+function projectHash(project) {
+  let hash = 5381;
+  for (let i = 0; i < project.length; i += 1)
+    hash = (hash * 33 ^ project.charCodeAt(i)) >>> 0;
+  return hash.toString(36);
+}
+function shortProject(project) {
+  const parts = project.split("/").filter(Boolean);
+  return parts[parts.length - 1] ?? project;
+}
+function timestampOf(value) {
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
+function mrRow(mr, project, multi) {
   const title = clip(mr.title, TITLE_MAX);
+  const token2 = projectHash(project);
   const branch = mr.source_branch ? ` \xB7 ${mr.source_branch}` : "";
+  const context = multi ? ` \xB7 ${shortProject(project)}` : branch;
   const author = mr.author ? `@${mr.author}` : "";
   return {
     kind: "line",
-    id: `mr-${mr.iid}`,
-    label: clip(`!${mr.iid}${branch}`, LABEL_MAX),
+    id: multi ? `mr-${mr.iid}-${token2}` : `mr-${mr.iid}`,
+    label: clip(`!${mr.iid}${context}`, LABEL_MAX),
     icon: "git-merge-line",
     dot: mr.draft ? "muted" : "success",
     content: {
       kind: "chips",
       chips: [
         {
-          id: `open-${mr.iid}`,
+          id: multi ? `open-${mr.iid}-${token2}` : `open-${mr.iid}`,
           label: clip(title, LABEL_MAX),
           tone: mr.draft ? "muted" : "accent",
           url: mr.web_url
@@ -490,28 +506,74 @@ function mrRow(mr) {
       ]
     },
     ...mr.draft ? { badge: { label: "Draft", tone: "warning" } } : {},
-    tooltip: clip(`${title} \u2014 ${[author, `${mr.source_branch} \u2192 ${mr.target_branch}`].filter(Boolean).join(" \xB7 ")}`, TOOLTIP_MAX)
+    tooltip: clip(
+      `${multi ? `${project} \u2014 ` : ""}${title} \u2014 ${[author, `${mr.source_branch} \u2192 ${mr.target_branch}`].filter(Boolean).join(" \xB7 ")}`,
+      TOOLTIP_MAX
+    )
   };
 }
+function emptyText(scope, projectCount) {
+  if (projectCount === 0) {
+    if (scope === "running") return "No GitLab projects with running sessions.";
+    if (scope === "recent") return "No GitLab projects with recent sessions.";
+    if (scope === "all") return "No GitLab projects registered.";
+    return "No open merge requests in this project.";
+  }
+  if (projectCount === 1 && (!scope || scope === "current")) {
+    return "No open merge requests in this project.";
+  }
+  return "No open merge requests in the selected projects.";
+}
 function buildStatusView(input) {
-  const controls = [{ kind: "button", id: "refresh", label: "Refresh" }];
+  const controls = [
+    { kind: "button", id: "refresh", label: "Refresh" }
+  ];
   if (input.kind === "config") {
     return { rows: [note("config", input.message, "warning")], controls };
   }
   if (input.kind === "error") {
-    return { rows: [note("api-error", input.message, input.tone ?? "warning")], controls };
+    return {
+      rows: [note("api-error", input.message, input.tone ?? "warning")],
+      controls
+    };
   }
-  const shown = input.mrs.slice(0, ROWS_SHOWN);
-  const rows = shown.map(mrRow);
-  if (shown.length === 0) {
-    rows.push(note("empty", "No open merge requests in this project.", "muted"));
-  } else if (input.total != null && input.total > input.mrs.length) {
-    if (rows.length < MAX_ROWS) {
-      rows.push(note("more", `+${input.total - input.mrs.length} more open merge requests in GitLab.`, "muted"));
+  const scope = input.scope ?? "current";
+  const multi = input.projects.length > 1;
+  const entries = input.projects.flatMap(
+    (group) => group.mrs.map((mr) => ({ project: group.project, mr }))
+  );
+  if (multi) {
+    entries.sort(
+      (a, b) => timestampOf(b.mr.updated_at) - timestampOf(a.mr.updated_at) || b.mr.iid - a.mr.iid
+    );
+  }
+  const rows = [];
+  const shown = entries.slice(0, ROWS_SHOWN);
+  for (const entry of shown) rows.push(mrRow(entry.mr, entry.project, multi));
+  const count = input.projects.reduce(
+    (sum, group) => sum + (group.total ?? group.mrs.length),
+    0
+  );
+  if (entries.length === 0) {
+    rows.push(note("empty", emptyText(scope, input.projects.length), "muted"));
+  } else {
+    const hidden = count - shown.length;
+    if (hidden > 0 && rows.length < MAX_ROWS) {
+      rows.push(
+        note("more", `+${hidden} more open merge requests in GitLab.`, "muted")
+      );
     }
   }
-  const count = input.total ?? input.mrs.length;
-  const summary = clip(`${count} open \xB7 ${input.project}`, SUMMARY_MAX);
+  for (const [index, warning] of (input.warnings ?? []).entries()) {
+    if (rows.length >= MAX_ROWS) break;
+    rows.push(note(`warning-${index}`, warning, "warning"));
+  }
+  const projectCount = input.projects.length;
+  const scopeSummary = scope === "current" ? projectCount > 0 ? input.projects[0].project : "" : projectCount > 0 ? `${projectCount} project${projectCount === 1 ? "" : "s"}` : `${scope} sessions`;
+  const summary = clip(
+    `${count} open${scopeSummary ? ` \xB7 ${scopeSummary}` : ""}`,
+    SUMMARY_MAX
+  );
   return {
     rows: rows.slice(0, MAX_ROWS),
     controls,
@@ -521,6 +583,9 @@ function buildStatusView(input) {
 
 // service/opencode.ts
 import { resolve as resolve2 } from "node:path";
+var MAX_SESSION_PAGES = 500;
+var MAX_ACTIVE_SESSIONS = 50;
+var DETAIL_CONCURRENCY = 4;
 function looksLikeDirectory(value) {
   const trimmed = value.trim();
   if (!trimmed) return false;
@@ -540,6 +605,9 @@ function dedupeDirectories(values) {
     out.push(normalized);
   }
   return out;
+}
+function isRecord(value) {
+  return value != null && typeof value === "object" && !Array.isArray(value);
 }
 function extractOpenCodeDirectories(payload) {
   const found = [];
@@ -563,13 +631,134 @@ function extractOpenCodeDirectories(payload) {
   visit(payload, 0);
   return dedupeDirectories(found);
 }
-async function readOpenCodeDirectories(scope, env, fetchImpl = fetch) {
+function directoryFromRecord(record) {
+  const location = record.location;
+  if (isRecord(location) && typeof location.directory === "string" && looksLikeDirectory(location.directory)) {
+    return location.directory;
+  }
+  for (const key of [
+    "directory",
+    "worktree",
+    "path",
+    "root",
+    "cwd",
+    "projectDir"
+  ]) {
+    const candidate = record[key];
+    if (typeof candidate === "string" && looksLikeDirectory(candidate))
+      return candidate;
+  }
+  return null;
+}
+function timestampValue(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value < 1e11 ? Math.round(value * 1e3) : Math.round(value);
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+function updatedFromRecord(record) {
+  const time = record.time;
+  if (isRecord(time)) {
+    for (const key of [
+      "updated",
+      "updatedAt",
+      "updated_at",
+      "lastActivity",
+      "viewed",
+      "created"
+    ]) {
+      const value = timestampValue(time[key]);
+      if (value != null) return value;
+    }
+  }
+  for (const key of [
+    "updated",
+    "updatedAt",
+    "updated_at",
+    "lastUsedAt",
+    "time"
+  ]) {
+    if (key === "time" && isRecord(record.time)) continue;
+    const value = timestampValue(record[key]);
+    if (value != null) return value;
+  }
+  return null;
+}
+function archivedFromRecord(record) {
+  if (record.archived === true) return true;
+  const time = record.time;
+  if (isRecord(time)) {
+    const archived = timestampValue(time.archived);
+    if (archived != null) return true;
+  }
+  return false;
+}
+function sessionRecords(payload) {
+  if (Array.isArray(payload)) return payload.filter(isRecord);
+  if (!isRecord(payload)) return [];
+  for (const key of ["data", "sessions", "items", "result"]) {
+    const inner = payload[key];
+    if (Array.isArray(inner)) return inner.filter(isRecord);
+    if (isRecord(inner)) {
+      const nested = sessionRecords(inner);
+      if (nested.length > 0) return nested;
+    }
+  }
+  return directoryFromRecord(payload) ? [payload] : [];
+}
+function parseOpenCodeSessions(payload) {
+  const out = [];
+  for (const record of sessionRecords(payload)) {
+    const directory = directoryFromRecord(record);
+    if (!directory) continue;
+    const id = typeof record.id === "string" ? record.id : "";
+    out.push({
+      id,
+      directory: normalizeDirectory(directory),
+      updatedAt: updatedFromRecord(record),
+      archived: archivedFromRecord(record)
+    });
+  }
+  return out;
+}
+function extractActiveSessionIds(payload) {
+  if (Array.isArray(payload)) {
+    const ids2 = [];
+    for (const item of payload) {
+      if (typeof item === "string" && item.trim()) ids2.push(item.trim());
+      else if (isRecord(item) && typeof item.id === "string") {
+        if (typeof item.type === "string" && item.type !== "running") continue;
+        ids2.push(item.id);
+      }
+    }
+    return [...new Set(ids2)];
+  }
+  if (!isRecord(payload)) return [];
+  const data = payload.data ?? payload;
+  if (Array.isArray(data)) return extractActiveSessionIds(data);
+  if (!isRecord(data)) return [];
+  if (typeof data.id === "string") return [data.id];
+  if (typeof data.sessionID === "string" && typeof data.type === "string" && data.type !== "running")
+    return [];
+  const ids = [];
+  for (const [id, value] of Object.entries(data)) {
+    if (!id) continue;
+    if (isRecord(value) && typeof value.type === "string" && value.type !== "running")
+      continue;
+    ids.push(id);
+  }
+  return [...new Set(ids)];
+}
+async function openCodeJson(route, env, fetchImpl) {
   const base = env.OPENCHAMBER_OPENCODE_URL?.trim();
   const token2 = env.OPENCHAMBER_SERVICE_TOKEN ?? "";
   if (!base || !token2) {
     throw new Error("OpenCode access unavailable in this service environment.");
   }
-  const route = scope === "running" ? "/api/session/active" : "/api/project";
   const response = await fetchImpl(`${base.replace(/\/+$/, "")}${route}`, {
     method: "GET",
     headers: {
@@ -582,13 +771,84 @@ async function readOpenCodeDirectories(scope, env, fetchImpl = fetch) {
     throw new Error(`OpenCode answered HTTP ${response.status} for ${route}.`);
   }
   const text = await response.text();
-  let parsed;
   try {
-    parsed = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
     throw new Error(`OpenCode returned invalid JSON for ${route}.`);
   }
-  return extractOpenCodeDirectories(parsed);
+}
+async function readOpenCodeProjectDirectories(env, fetchImpl = fetch) {
+  return extractOpenCodeDirectories(
+    await openCodeJson("/api/project", env, fetchImpl)
+  );
+}
+async function readOpenCodeActiveDirectories(env, fetchImpl = fetch) {
+  const activePayload = await openCodeJson(
+    "/api/session/active",
+    env,
+    fetchImpl
+  );
+  const ids = extractActiveSessionIds(activePayload).slice(
+    0,
+    MAX_ACTIVE_SESSIONS
+  );
+  if (ids.length === 0) return [];
+  const found = [];
+  let cursor = 0;
+  let failures = 0;
+  let lastError = null;
+  const worker = async () => {
+    while (true) {
+      const index = cursor++;
+      const id = ids[index];
+      if (!id) break;
+      try {
+        const detail = await openCodeJson(
+          `/api/session/${encodeURIComponent(id)}`,
+          env,
+          fetchImpl
+        );
+        const sessions = parseOpenCodeSessions(detail);
+        const session = sessions[0];
+        if (session)
+          found.push({
+            directory: session.directory,
+            updatedAt: session.updatedAt
+          });
+      } catch (error) {
+        failures += 1;
+        lastError = error;
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(DETAIL_CONCURRENCY, ids.length) }, worker)
+  );
+  if (failures === ids.length && lastError) throw lastError;
+  found.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  return dedupeDirectories(found.map((item) => item.directory));
+}
+async function readOpenCodeRecentDirectories(env, fetchImpl = fetch, nowMs = Date.now(), windowMs = 24 * 60 * 60 * 1e3) {
+  const payload = await openCodeJson(
+    `/api/session?limit=${MAX_SESSION_PAGES}`,
+    env,
+    fetchImpl
+  );
+  const cutoff = nowMs - windowMs;
+  const latest = /* @__PURE__ */ new Map();
+  for (const session of parseOpenCodeSessions(payload)) {
+    if (session.archived || session.updatedAt == null) continue;
+    if (session.updatedAt < cutoff) continue;
+    const key = process.platform === "win32" ? session.directory.toLowerCase() : session.directory;
+    const existing = latest.get(key);
+    if (!existing || session.updatedAt > existing.updatedAt) {
+      latest.set(key, {
+        directory: session.directory,
+        updatedAt: session.updatedAt
+      });
+    }
+  }
+  return [...latest.values()].sort((a, b) => b.updatedAt - a.updatedAt).map((item) => item.directory).filter((value, index, all) => all.indexOf(value) === index);
 }
 
 // service/notifications.ts
@@ -702,6 +962,19 @@ var WATCH_PER_PAGE = 20;
 var WATCH_CONCURRENCY = 4;
 var WATCH_MAX_DIRECTORIES = 200;
 var DEFAULT_HEARTBEAT_MS = 3e4;
+var DISPLAY_RECENT_HOURS = [1, 24, 72, 168];
+var DISPLAY_DEFAULT_RECENT_HOURS = 24;
+var DISPLAY_DEFAULT_SCOPE = "recent";
+var DISPLAY_MAX_PROJECTS = 50;
+var DISPLAY_CONCURRENCY = 4;
+var DISPLAY_MULTI_CACHE_TTL_MS = 3e4;
+function parseDisplayConfig(settings) {
+  const scopeRaw = (settings["display-scope"] ?? DISPLAY_DEFAULT_SCOPE).trim();
+  const scope = scopeRaw === "current" || scopeRaw === "running" || scopeRaw === "all" ? scopeRaw : "recent";
+  const hoursRaw = Number((settings["display-recent-hours"] ?? String(DISPLAY_DEFAULT_RECENT_HOURS)).trim());
+  const recentHours = DISPLAY_RECENT_HOURS.includes(hoursRaw) ? hoursRaw : DISPLAY_DEFAULT_RECENT_HOURS;
+  return { scope, recentHours, recentWindowMs: recentHours * 60 * 60 * 1e3 };
+}
 function normalizeHost(value) {
   const raw = (value ?? "").trim();
   if (!raw) return null;
@@ -765,42 +1038,39 @@ function createStatusService(options) {
   const stateStore = options.stateStore ?? createFileWatchStateStore(statePath);
   const defaultWatchDirectories = async (scope) => {
     try {
-      return await readOpenCodeDirectories(scope, env);
+      return scope === "running" ? await readOpenCodeActiveDirectories(env, fetchImpl) : await readOpenCodeProjectDirectories(env, fetchImpl);
     } catch (error) {
       logger(`gitlab-mr watch: ${error instanceof Error ? error.message : String(error)}`);
       return [...observedDirectories];
     }
   };
   const getWatchDirectories = options.getWatchDirectories ?? defaultWatchDirectories;
-  const getSettings = async () => {
-    const settings = await options.readSettings();
-    const host = normalizeHost(settings.host ?? SETTINGS_DEFAULTS.hostDefault);
-    const token2 = (settings.token ?? "").trim();
-    return { host, token: token2 };
+  const defaultDisplayDirectories = async (scope, recentWindowMs) => {
+    if (scope === "running") return readOpenCodeActiveDirectories(env, fetchImpl);
+    if (scope === "recent") return readOpenCodeRecentDirectories(env, fetchImpl, now(), recentWindowMs);
+    return readOpenCodeProjectDirectories(env, fetchImpl);
   };
-  const gather = async (directory) => {
-    let settings;
-    try {
-      settings = await getSettings();
-    } catch {
-      return { kind: "error", message: "Could not read the extension settings.", tone: "error" };
-    }
-    if (!settings.host) {
-      return {
-        kind: "config",
-        message: "Invalid host. Use an HTTPS hostname, such as gitlab.com or gitlab.wefor.com.br."
-      };
-    }
-    if (!settings.token) {
-      return {
-        kind: "config",
-        message: `Configure the host (${hostnameOf(settings.host)}) and token in Settings \u2192 Extensions \u2192 GitLab MRs.`
-      };
-    }
+  const getDisplayDirectories = options.getDisplayDirectories ?? defaultDisplayDirectories;
+  const fetchProjectList = async (host, token2, project, ttlMs) => {
+    const key = projectKey(host, project);
+    const cached = cache.get(key);
+    if (cached && now() - cached.at < ttlMs) return cached.result;
+    const result = await listMergeRequests({
+      fetchImpl,
+      host,
+      token: token2,
+      project,
+      perPage,
+      timeoutMs
+    });
+    cache.set(key, { at: now(), result });
+    if (cache.size > 300) cache.clear();
+    return result;
+  };
+  const gatherCurrent = async (directory, host, token2, configuredHostname) => {
     if (!directory) {
       return { kind: "error", message: "No project open.", tone: "warning" };
     }
-    const configuredHostname = hostnameOf(settings.host);
     let project;
     try {
       project = await resolveProject(directory, configuredHostname);
@@ -817,24 +1087,7 @@ function createStatusService(options) {
         message: `Remote points to ${project.host}, but the configured host is ${configuredHostname}. Update the host in Settings \u2192 Extensions.`
       };
     }
-    const key = `${settings.host}
-${project.project}`;
-    const cached = cache.get(key);
-    let result;
-    if (cached && now() - cached.at < cacheTtlMs) {
-      result = cached.result;
-    } else {
-      result = await listMergeRequests({
-        fetchImpl,
-        host: settings.host,
-        token: settings.token,
-        project: project.project,
-        perPage,
-        timeoutMs
-      });
-      cache.set(key, { at: now(), result });
-      if (cache.size > 200) cache.clear();
-    }
+    const result = await fetchProjectList(host, token2, project.project, cacheTtlMs);
     if (!result.ok) {
       return {
         kind: "error",
@@ -842,21 +1095,150 @@ ${project.project}`;
         tone: result.kind === "invalid-response" || result.kind === "server" ? "error" : "warning"
       };
     }
-    return { kind: "ok", project: project.project, mrs: result.mrs, total: result.total };
+    return {
+      kind: "ok",
+      scope: "current",
+      projects: [{ project: project.project, mrs: result.mrs, total: result.total }],
+      checked: 1,
+      warnings: []
+    };
   };
+  const gatherMulti = async (scope, directory, recentWindowMs, host, token2, configuredHostname) => {
+    const warnings = [];
+    let directories;
+    try {
+      directories = await getDisplayDirectories(scope, recentWindowMs);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      warnings.push(`Could not list projects from OpenCode: ${detail}`);
+      const fallback = directory ? [directory] : [...observedDirectories];
+      if (fallback.length === 0) {
+        return { kind: "error", message: warnings[0], tone: "warning" };
+      }
+      directories = fallback;
+    }
+    if (scope !== "running" && directory) {
+      const key = process.platform === "win32" ? directory.toLowerCase() : directory;
+      if (!directories.some((item) => (process.platform === "win32" ? item.toLowerCase() : item) === key)) {
+        directories = [directory, ...directories];
+      }
+    }
+    const entries = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const rawDirectory of directories.slice(0, DISPLAY_MAX_PROJECTS)) {
+      let resolved;
+      try {
+        resolved = await resolveProject(rawDirectory, configuredHostname);
+      } catch {
+        continue;
+      }
+      if (!resolved.ok || resolved.host !== configuredHostname) continue;
+      const key = projectKey(host, resolved.project);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({ key, project: resolved.project });
+    }
+    if (entries.length === 0) {
+      if (warnings.length > 0) return { kind: "error", message: warnings.join(" \xB7 "), tone: "warning" };
+      return { kind: "ok", scope, projects: [], checked: 0, warnings: [] };
+    }
+    const results = new Array(entries.length);
+    let cursor = 0;
+    const ttlMs = Math.max(cacheTtlMs, DISPLAY_MULTI_CACHE_TTL_MS);
+    const worker = async () => {
+      while (true) {
+        const index = cursor++;
+        const entry = entries[index];
+        if (!entry) break;
+        try {
+          results[index] = { project: entry.project, result: await fetchProjectList(host, token2, entry.project, ttlMs) };
+        } catch (error) {
+          results[index] = {
+            project: entry.project,
+            result: {
+              ok: false,
+              kind: "network",
+              status: null,
+              message: error instanceof Error ? error.message : "Could not list merge requests."
+            }
+          };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(DISPLAY_CONCURRENCY, entries.length) }, worker));
+    const projects = [];
+    for (const item of results) {
+      if (!item) continue;
+      if (item.result.ok) {
+        projects.push({ project: item.project, mrs: item.result.mrs, total: item.result.total });
+      } else {
+        warnings.push(`${item.project}: ${item.result.message}`);
+      }
+    }
+    if (projects.length === 0 && warnings.length > 0) {
+      return { kind: "error", message: warnings.join(" \xB7 "), tone: "error" };
+    }
+    return { kind: "ok", scope, projects, checked: entries.length, warnings };
+  };
+  const gather = async (directory) => {
+    let rawSettings;
+    try {
+      rawSettings = await options.readSettings();
+    } catch {
+      return { kind: "error", message: "Could not read the extension settings.", tone: "error" };
+    }
+    const host = normalizeHost(rawSettings.host ?? SETTINGS_DEFAULTS.hostDefault);
+    const token2 = (rawSettings.token ?? "").trim();
+    if (!host) {
+      return {
+        kind: "config",
+        message: "Invalid host. Use an HTTPS hostname, such as gitlab.com or gitlab.wefor.com.br."
+      };
+    }
+    if (!token2) {
+      return {
+        kind: "config",
+        message: `Configure the host (${hostnameOf(host)}) and token in Settings \u2192 Extensions \u2192 GitLab MRs.`
+      };
+    }
+    const display = parseDisplayConfig(rawSettings);
+    if (display.scope === "current") {
+      return gatherCurrent(directory, host, token2, hostnameOf(host));
+    }
+    return gatherMulti(
+      display.scope,
+      directory,
+      display.recentWindowMs,
+      host,
+      token2,
+      hostnameOf(host)
+    );
+  };
+  const totalOf = (projects) => projects.reduce((sum, group) => sum + (group.total ?? group.mrs.length), 0);
   const buildView = async (directory) => {
     const state = await gather(directory);
     if (state.kind === "ok") {
-      return buildStatusView({ kind: "ok", project: state.project, mrs: state.mrs, total: state.total });
+      return buildStatusView({
+        kind: "ok",
+        scope: state.scope,
+        projects: state.projects,
+        warnings: state.warnings,
+        checked: state.checked
+      });
     }
     return buildStatusView(state);
   };
   const buildPanel = async (directory) => {
     const state = await gather(directory);
-    if (state.kind === "ok") {
-      return { ok: true, project: state.project, mrs: state.mrs, total: state.total };
-    }
-    return { ok: false, message: state.message, kind: state.kind };
+    if (state.kind !== "ok") return { ok: false, message: state.message, kind: state.kind };
+    return {
+      ok: true,
+      scope: state.scope,
+      projects: state.projects,
+      checked: state.checked,
+      total: totalOf(state.projects),
+      warnings: state.warnings
+    };
   };
   const emptyCheck = (scope) => ({
     ok: true,

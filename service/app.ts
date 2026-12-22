@@ -7,8 +7,12 @@ import {
   type MergeRequestsResult,
 } from './gitlab.ts';
 import { resolveGitProject, type ProjectResolution } from './git-remote.ts';
-import { buildStatusView } from './status-view.ts';
-import { readOpenCodeDirectories } from './opencode.ts';
+import { buildStatusView, type DisplayScope, type StatusProjectInput } from './status-view.ts';
+import {
+  readOpenCodeActiveDirectories,
+  readOpenCodeProjectDirectories,
+  readOpenCodeRecentDirectories,
+} from './opencode.ts';
 import {
   buildNotifications,
   createFileWatchStateStore,
@@ -41,7 +45,16 @@ export type StatusServiceOptions = {
     showWhenFocused?: boolean;
   }) => Promise<unknown>;
   getWatchDirectories?: (scope: 'all' | 'running') => Promise<string[]>;
+  getDisplayDirectories?: (scope: Exclude<DisplayScope, 'current'>, recentMs: number) => Promise<string[]>;
   watchHeartbeatMs?: number;
+};
+
+export type { DisplayScope };
+
+export type DisplayConfig = {
+  scope: DisplayScope;
+  recentHours: number;
+  recentWindowMs: number;
 };
 
 type CacheEntry = { at: number; result: MergeRequestsResult };
@@ -49,10 +62,23 @@ type CacheEntry = { at: number; result: MergeRequestsResult };
 type Gathered =
   | { kind: 'config'; message: string }
   | { kind: 'error'; message: string; tone: 'warning' | 'error' }
-  | { kind: 'ok'; project: string; mrs: MergeRequest[]; total: number | null };
+  | {
+      kind: 'ok';
+      scope: DisplayScope;
+      projects: StatusProjectInput[];
+      checked: number;
+      warnings: string[];
+    };
 
 export type PanelMergeRequests =
-  | { ok: true; project: string; mrs: MergeRequest[]; total: number | null }
+  | {
+      ok: true;
+      scope: DisplayScope;
+      projects: StatusProjectInput[];
+      checked: number;
+      total: number;
+      warnings: string[];
+    }
   | { ok: false; message: string; kind: 'config' | 'error' };
 
 export type WatchNewMergeRequest = {
@@ -80,6 +106,23 @@ const WATCH_PER_PAGE = 20;
 const WATCH_CONCURRENCY = 4;
 const WATCH_MAX_DIRECTORIES = 200;
 const DEFAULT_HEARTBEAT_MS = 30_000;
+const DISPLAY_RECENT_HOURS = [1, 24, 72, 168] as const;
+const DISPLAY_DEFAULT_RECENT_HOURS = 24;
+const DISPLAY_DEFAULT_SCOPE: DisplayScope = 'recent';
+const DISPLAY_MAX_PROJECTS = 50;
+const DISPLAY_CONCURRENCY = 4;
+const DISPLAY_MULTI_CACHE_TTL_MS = 30_000;
+
+export function parseDisplayConfig(settings: Record<string, string>): DisplayConfig {
+  const scopeRaw = (settings['display-scope'] ?? DISPLAY_DEFAULT_SCOPE).trim();
+  const scope: DisplayScope =
+    scopeRaw === 'current' || scopeRaw === 'running' || scopeRaw === 'all' ? scopeRaw : 'recent';
+  const hoursRaw = Number((settings['display-recent-hours'] ?? String(DISPLAY_DEFAULT_RECENT_HOURS)).trim());
+  const recentHours = (DISPLAY_RECENT_HOURS as readonly number[]).includes(hoursRaw)
+    ? hoursRaw
+    : DISPLAY_DEFAULT_RECENT_HOURS;
+  return { scope, recentHours, recentWindowMs: recentHours * 60 * 60 * 1000 };
+}
 
 /** Normalize a GitLab host setting (`gitlab.com`, `https://gitlab.wefor.com.br/`). */
 export function normalizeHost(value: string | undefined | null): string | null {
@@ -153,7 +196,9 @@ export function createStatusService(options: StatusServiceOptions) {
 
   const defaultWatchDirectories = async (scope: 'all' | 'running'): Promise<string[]> => {
     try {
-      return await readOpenCodeDirectories(scope, env);
+      return scope === 'running'
+        ? await readOpenCodeActiveDirectories(env, fetchImpl)
+        : await readOpenCodeProjectDirectories(env, fetchImpl);
     } catch (error) {
       logger(`gitlab-mr watch: ${error instanceof Error ? error.message : String(error)}`);
       return [...observedDirectories];
@@ -161,38 +206,48 @@ export function createStatusService(options: StatusServiceOptions) {
   };
   const getWatchDirectories = options.getWatchDirectories ?? defaultWatchDirectories;
 
-  const getSettings = async (): Promise<{ host: string | null; token: string }> => {
-    const settings = await options.readSettings();
-    const host = normalizeHost(settings.host ?? SETTINGS_DEFAULTS.hostDefault);
-    const token = (settings.token ?? '').trim();
-    return { host, token };
+  const defaultDisplayDirectories = async (
+    scope: Exclude<DisplayScope, 'current'>,
+    recentWindowMs: number,
+  ): Promise<string[]> => {
+    if (scope === 'running') return readOpenCodeActiveDirectories(env, fetchImpl);
+    if (scope === 'recent') return readOpenCodeRecentDirectories(env, fetchImpl, now(), recentWindowMs);
+    return readOpenCodeProjectDirectories(env, fetchImpl);
+  };
+  const getDisplayDirectories = options.getDisplayDirectories ?? defaultDisplayDirectories;
+
+  const fetchProjectList = async (
+    host: string,
+    token: string,
+    project: string,
+    ttlMs: number,
+  ): Promise<MergeRequestsResult> => {
+    const key = projectKey(host, project);
+    const cached = cache.get(key);
+    if (cached && now() - cached.at < ttlMs) return cached.result;
+    const result = await listMergeRequests({
+      fetchImpl,
+      host,
+      token,
+      project,
+      perPage,
+      timeoutMs,
+    });
+    cache.set(key, { at: now(), result });
+    if (cache.size > 300) cache.clear();
+    return result;
   };
 
-  const gather = async (directory: string | null): Promise<Gathered> => {
-    let settings: { host: string | null; token: string };
-    try {
-      settings = await getSettings();
-    } catch {
-      return { kind: 'error', message: 'Could not read the extension settings.', tone: 'error' };
-    }
-
-    if (!settings.host) {
-      return {
-        kind: 'config',
-        message: 'Invalid host. Use an HTTPS hostname, such as gitlab.com or gitlab.wefor.com.br.',
-      };
-    }
-    if (!settings.token) {
-      return {
-        kind: 'config',
-        message: `Configure the host (${hostnameOf(settings.host)}) and token in Settings → Extensions → GitLab MRs.`,
-      };
-    }
+  const gatherCurrent = async (
+    directory: string | null,
+    host: string,
+    token: string,
+    configuredHostname: string,
+  ): Promise<Gathered> => {
     if (!directory) {
       return { kind: 'error', message: 'No project open.', tone: 'warning' };
     }
 
-    const configuredHostname = hostnameOf(settings.host);
     let project: ProjectResolution;
     try {
       project = await resolveProject(directory, configuredHostname);
@@ -217,24 +272,7 @@ export function createStatusService(options: StatusServiceOptions) {
       };
     }
 
-    const key = `${settings.host}\n${project.project}`;
-    const cached = cache.get(key);
-    let result: MergeRequestsResult;
-    if (cached && now() - cached.at < cacheTtlMs) {
-      result = cached.result;
-    } else {
-      result = await listMergeRequests({
-        fetchImpl,
-        host: settings.host,
-        token: settings.token,
-        project: project.project,
-        perPage,
-        timeoutMs,
-      });
-      cache.set(key, { at: now(), result });
-      if (cache.size > 200) cache.clear();
-    }
-
+    const result = await fetchProjectList(host, token, project.project, cacheTtlMs);
     if (!result.ok) {
       return {
         kind: 'error',
@@ -243,23 +281,171 @@ export function createStatusService(options: StatusServiceOptions) {
       };
     }
 
-    return { kind: 'ok', project: project.project, mrs: result.mrs, total: result.total };
+    return {
+      kind: 'ok',
+      scope: 'current',
+      projects: [{ project: project.project, mrs: result.mrs, total: result.total }],
+      checked: 1,
+      warnings: [],
+    };
   };
+
+  const gatherMulti = async (
+    scope: Exclude<DisplayScope, 'current'>,
+    directory: string | null,
+    recentWindowMs: number,
+    host: string,
+    token: string,
+    configuredHostname: string,
+  ): Promise<Gathered> => {
+    const warnings: string[] = [];
+    let directories: string[];
+    try {
+      directories = await getDisplayDirectories(scope, recentWindowMs);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      warnings.push(`Could not list projects from OpenCode: ${detail}`);
+      const fallback = directory ? [directory] : [...observedDirectories];
+      if (fallback.length === 0) {
+        return { kind: 'error', message: warnings[0]!, tone: 'warning' };
+      }
+      directories = fallback;
+    }
+
+    if (scope !== 'running' && directory) {
+      const key = process.platform === 'win32' ? directory.toLowerCase() : directory;
+      if (!directories.some((item) => (process.platform === 'win32' ? item.toLowerCase() : item) === key)) {
+        directories = [directory, ...directories];
+      }
+    }
+
+    // shortcut: display fetches at most 50 distinct GitLab projects per read; paginate if more are needed.
+    const entries: Array<{ key: string; project: string }> = [];
+    const seen = new Set<string>();
+    for (const rawDirectory of directories.slice(0, DISPLAY_MAX_PROJECTS)) {
+      let resolved: ProjectResolution;
+      try {
+        resolved = await resolveProject(rawDirectory, configuredHostname);
+      } catch {
+        continue;
+      }
+      if (!resolved.ok || resolved.host !== configuredHostname) continue;
+      const key = projectKey(host, resolved.project);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({ key, project: resolved.project });
+    }
+
+    if (entries.length === 0) {
+      if (warnings.length > 0) return { kind: 'error', message: warnings.join(' · '), tone: 'warning' };
+      return { kind: 'ok', scope, projects: [], checked: 0, warnings: [] };
+    }
+
+    const results = new Array<{ project: string; result: MergeRequestsResult } | undefined>(entries.length);
+    let cursor = 0;
+    const ttlMs = Math.max(cacheTtlMs, DISPLAY_MULTI_CACHE_TTL_MS);
+    const worker = async (): Promise<void> => {
+      while (true) {
+        const index = cursor++;
+        const entry = entries[index];
+        if (!entry) break;
+        try {
+          results[index] = { project: entry.project, result: await fetchProjectList(host, token, entry.project, ttlMs) };
+        } catch (error) {
+          results[index] = {
+            project: entry.project,
+            result: {
+              ok: false,
+              kind: 'network',
+              status: null,
+              message: error instanceof Error ? error.message : 'Could not list merge requests.',
+            },
+          };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(DISPLAY_CONCURRENCY, entries.length) }, worker));
+
+    const projects: StatusProjectInput[] = [];
+    for (const item of results) {
+      if (!item) continue;
+      if (item.result.ok) {
+        projects.push({ project: item.project, mrs: item.result.mrs, total: item.result.total });
+      } else {
+        warnings.push(`${item.project}: ${item.result.message}`);
+      }
+    }
+    if (projects.length === 0 && warnings.length > 0) {
+      return { kind: 'error', message: warnings.join(' · '), tone: 'error' };
+    }
+    return { kind: 'ok', scope, projects, checked: entries.length, warnings };
+  };
+
+  const gather = async (directory: string | null): Promise<Gathered> => {
+    let rawSettings: Record<string, string>;
+    try {
+      rawSettings = await options.readSettings();
+    } catch {
+      return { kind: 'error', message: 'Could not read the extension settings.', tone: 'error' };
+    }
+
+    const host = normalizeHost(rawSettings.host ?? SETTINGS_DEFAULTS.hostDefault);
+    const token = (rawSettings.token ?? '').trim();
+    if (!host) {
+      return {
+        kind: 'config',
+        message: 'Invalid host. Use an HTTPS hostname, such as gitlab.com or gitlab.wefor.com.br.',
+      };
+    }
+    if (!token) {
+      return {
+        kind: 'config',
+        message: `Configure the host (${hostnameOf(host)}) and token in Settings → Extensions → GitLab MRs.`,
+      };
+    }
+
+    const display = parseDisplayConfig(rawSettings);
+    if (display.scope === 'current') {
+      return gatherCurrent(directory, host, token, hostnameOf(host));
+    }
+    return gatherMulti(
+      display.scope,
+      directory,
+      display.recentWindowMs,
+      host,
+      token,
+      hostnameOf(host),
+    );
+  };
+
+  const totalOf = (projects: StatusProjectInput[]): number =>
+    projects.reduce((sum, group) => sum + (group.total ?? group.mrs.length), 0);
 
   const buildView = async (directory: string | null): Promise<unknown> => {
     const state = await gather(directory);
     if (state.kind === 'ok') {
-      return buildStatusView({ kind: 'ok', project: state.project, mrs: state.mrs, total: state.total });
+      return buildStatusView({
+        kind: 'ok',
+        scope: state.scope,
+        projects: state.projects,
+        warnings: state.warnings,
+        checked: state.checked,
+      });
     }
     return buildStatusView(state);
   };
 
   const buildPanel = async (directory: string | null): Promise<PanelMergeRequests> => {
     const state = await gather(directory);
-    if (state.kind === 'ok') {
-      return { ok: true, project: state.project, mrs: state.mrs, total: state.total };
-    }
-    return { ok: false, message: state.message, kind: state.kind };
+    if (state.kind !== 'ok') return { ok: false, message: state.message, kind: state.kind };
+    return {
+      ok: true,
+      scope: state.scope,
+      projects: state.projects,
+      checked: state.checked,
+      total: totalOf(state.projects),
+      warnings: state.warnings,
+    };
   };
 
   const emptyCheck = (scope: WatchScope): WatchCheckResult => ({
