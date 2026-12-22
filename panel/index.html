@@ -519,9 +519,9 @@
         align-items: center;
         justify-content: center;
         gap: 5px;
-        min-width: 78px;
+        min-width: 68px;
         height: 26px;
-        padding: 0 12px;
+        padding: 0 9px;
         border: 1px solid color-mix(in srgb, var(--mr-border) 85%, transparent);
         border-radius: calc(var(--mr-radius) - 3px);
         background: color-mix(in srgb, var(--mr-elevated) 95%, transparent);
@@ -545,11 +545,19 @@
         color: var(--mr-muted);
       }
       .settings-status {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
         padding: 5px 8px;
         border-radius: calc(var(--mr-radius) - 3px);
         background: var(--mr-elevated);
         font-size: 10.5px;
         color: var(--mr-muted);
+      }
+      .settings-status-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
       .settings-status[hidden] {
         display: none;

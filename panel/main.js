@@ -3033,10 +3033,31 @@ ${GUEST_UI_LOOK_CSS}`;
     listRoot.hidden = true;
     moreNote.hidden = true;
   }
+  function copyText(text, okMessage = "Copied") {
+    void (async () => {
+      try {
+        await host.writeClipboard(text);
+        toast("success", okMessage);
+      } catch (error) {
+        toast("error", `Copy failed: ${actionError(error)}`);
+      }
+    })();
+  }
   function showBanner(tone2, heading, body) {
     hideContent();
     clearBanner();
-    banner = mountBanner(notice, { tone: tone2, title: heading, body });
+    const copyValue = body.trim() || heading;
+    banner = mountBanner(notice, {
+      tone: tone2,
+      title: heading,
+      body,
+      action: {
+        label: "Copy Text",
+        onClick: () => {
+          copyText(copyValue, "Message copied");
+        }
+      }
+    });
   }
   function showEmpty(title, body) {
     clearBanner();
@@ -3124,7 +3145,16 @@ ${GUEST_UI_LOOK_CSS}`;
   }
   function setSettingsStatus(text, tone2 = "info") {
     if (!settingsStatus) return;
-    settingsStatus.textContent = text;
+    settingsStatus.replaceChildren();
+    settingsStatus.appendChild(el2("span", "settings-status-text", text));
+    if (tone2 === "error" && text) {
+      const copy = el2("button", "meta-btn", "Copy Text");
+      copy.type = "button";
+      copy.addEventListener("click", () => {
+        copyText(text, "Message copied");
+      });
+      settingsStatus.appendChild(copy);
+    }
     settingsStatus.dataset.tone = tone2;
     settingsStatus.hidden = !text;
   }

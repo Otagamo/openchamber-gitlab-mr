@@ -150,10 +150,32 @@ function hideContent(): void {
   moreNote.hidden = true;
 }
 
+function copyText(text: string, okMessage = "Copied"): void {
+  void (async () => {
+    try {
+      await host.writeClipboard(text);
+      toast("success", okMessage);
+    } catch (error) {
+      toast("error", `Copy failed: ${actionError(error)}`);
+    }
+  })();
+}
+
 function showBanner(tone: BannerTone, heading: string, body: string): void {
   hideContent();
   clearBanner();
-  banner = mountBanner(notice, { tone, title: heading, body });
+  const copyValue = body.trim() || heading;
+  banner = mountBanner(notice, {
+    tone,
+    title: heading,
+    body,
+    action: {
+      label: "Copy Text",
+      onClick: () => {
+        copyText(copyValue, "Message copied");
+      },
+    },
+  });
 }
 
 function showEmpty(title: string, body: string): void {
@@ -276,7 +298,16 @@ function setSettingsStatus(
   tone: "info" | "success" | "error" = "info",
 ): void {
   if (!settingsStatus) return;
-  settingsStatus.textContent = text;
+  settingsStatus.replaceChildren();
+  settingsStatus.appendChild(el("span", "settings-status-text", text));
+  if (tone === "error" && text) {
+    const copy = el("button", "meta-btn", "Copy Text");
+    copy.type = "button";
+    copy.addEventListener("click", () => {
+      copyText(text, "Message copied");
+    });
+    settingsStatus.appendChild(copy);
+  }
   settingsStatus.dataset.tone = tone;
   settingsStatus.hidden = !text;
 }
