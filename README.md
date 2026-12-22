@@ -73,6 +73,10 @@ Validação ao vivo no OpenChamber **2.11.1**: manifest atualizado detectou capa
 
 Após editar `service/` ou `panel/`, rode `npm run build`; para mudanças no manifest, desabilite/habilite a extensão em **Settings → Extensions** (ou recarregue o painel para mudanças só do painel). O serviço é um processo de longa duração: após mudar `service/`, desabilite/habilite a extensão ou reinicie o OpenChamber.
 
+## Uso de memória
+
+O maior custo de RAM é o processo do serviço local (`OpenChamber Extension.exe` por extensão), não o bundle/bundle de UI. Medição real no OpenChamber 2.11.1 (2026-12-21): `gitlab-mr` com `keepRunning: true` ≈ **138,6 MB WS / 66,1 MB privado** ocioso; `token-meter` (também `keepRunning`) ≈ **86,8 MB WS / 78,2 MB privado**; `resource-monitor` (sem `keepRunning`) chegou a ~132 MB e parou sozinho após ~10 min ociosos. Como reduzir: desabilitar extensões sem uso, remover `keepRunning` de quem não precisa de background, reduzir polling/consolidar serviços e manter caches/bundles pequenos. Nesta extensão, remover `keepRunning` libera o processo ocioso mas desliga notificações com painel fechado; o host não permite alternar `keepRunning` por setting. Detalhes, comandos de medição, tradeoffs e limitações em [docs/uso-de-memoria.md](docs/uso-de-memoria.md).
+
 ## Segurança
 
 - Somente `GET` na API do GitLab; nenhuma escrita/label/comentário é feita.
