@@ -3356,12 +3356,22 @@ ${GUEST_UI_LOOK_CSS}`;
     mainView.hidden = false;
     void load();
   }
+  function buildReviewPrompt(mr, project) {
+    const author = mr.author ? `@${mr.author}` : "unknown author";
+    return [
+      `Review merge request !${mr.iid}: ${mr.title}`,
+      `Project: ${project}`,
+      `Author: ${author}`,
+      `URL: ${mr.web_url}`,
+      `Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`,
+      "",
+      "Analyze the changes in this merge request, highlight potential risks or issues, and suggest improvements."
+    ].join("\n");
+  }
   function buildCard(mr, project, session = null) {
     const card = div("mr-card");
     card.dataset.draft = mr.draft ? "true" : "false";
-    const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}
-${mr.web_url}
-Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
+    const reviewPrompt = buildReviewPrompt(mr, project);
     const askAgent = () => host.compose({ text: reviewPrompt, mode: "append" });
     const openButton = el2("button", "mr-open");
     openButton.type = "button";
