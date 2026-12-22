@@ -7,6 +7,7 @@ export type StatusProjectInput = {
   project: string;
   mrs: MergeRequest[];
   total: number | null;
+  directories?: string[];
 };
 
 export type StatusViewInput =

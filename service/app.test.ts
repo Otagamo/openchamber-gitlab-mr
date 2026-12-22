@@ -309,6 +309,7 @@ test("panel /mrs endpoint returns structured merge requests and failures", async
   assert.deepEqual(panel.body.warnings, []);
   assert.equal(panel.body.projects.length, 1);
   assert.equal(panel.body.projects[0].project, "desenvolvimento/app");
+  assert.deepEqual(panel.body.projects[0].directories, ["C:\\Projetos\\app"]);
   assert.equal(panel.body.projects[0].total, 1);
   assert.equal(panel.body.projects[0].mrs.length, 1);
   assert.equal(panel.body.projects[0].mrs[0].iid, 12);
@@ -441,6 +442,8 @@ test("multi-project display resolves scopes, dedupes projects and serves panel a
     "grupo/b",
   ]);
   assert.equal(panel.body.projects[0].mrs.length, 2);
+  assert.deepEqual(panel.body.projects[0].directories, ["C:\\Projetos\\a-wt", "C:\\Projetos\\a"]);
+  assert.deepEqual(panel.body.projects[1].directories, ["C:\\Projetos\\b"]);
   assert.equal(panel.body.projects[1].mrs[0].iid, 5);
   assert.deepEqual(scopeCalls, [{ scope: "recent", recentMs: 72 * 60 * 60 * 1000 }]);
   assert.equal(fetchCalls.length, 2);

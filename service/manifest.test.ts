@@ -35,7 +35,7 @@ test('package.json manifest parses with the installed OpenChamber SDK', () => {
   assert.equal(manifest.contributes?.service?.runtime, 'host');
   assert.deepEqual(manifest.contributes?.service?.provides, ['opencode']);
   assert.equal(manifest.contributes?.service?.keepRunning, true);
-  assert.deepEqual(manifest.contributes?.capabilities, ['notify']);
+  assert.deepEqual(manifest.contributes?.capabilities, ['notify', 'sessions']);
   const fields = manifest.contributes?.settings?.[0]?.fields ?? [];
   assert.deepEqual(fields.map((field) => field.id), ['host', 'token']);
   assert.equal(fields[1]?.secret, true);

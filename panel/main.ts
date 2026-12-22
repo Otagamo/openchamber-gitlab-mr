@@ -1,5 +1,6 @@
 import { connectHost, HostRequestError } from '@openchamber/sdk';
 import { applyHostReady, mountBanner, type BannerHandle, type BannerTone } from '@openchamber/sdk/ui';
+import { directoryKey, pickSessionTarget, type SessionTarget } from './session-target.ts';
 
 type MrItem = {
   iid: number;
@@ -18,6 +19,7 @@ type ProjectGroup = {
   project: string;
   mrs: MrItem[];
   total: number | null;
+  directories?: string[];
 };
 
 type MrResponse =
@@ -193,7 +195,7 @@ function actionButton(
   return button;
 }
 
-function buildCard(mr: MrItem, project: string): HTMLElement {
+function buildCard(mr: MrItem, project: string, session: SessionTarget | null = null): HTMLElement {
   const card = div('mr-card');
   card.dataset.draft = mr.draft ? 'true' : 'false';
 
@@ -230,6 +232,17 @@ function buildCard(mr: MrItem, project: string): HTMLElement {
 
   const actions = div('mr-actions');
   const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}\n${mr.web_url}\nBranches: ${mr.source_branch} → ${mr.target_branch}`;
+  if (session) {
+    const openSession = actionButton(
+      'Open session',
+      () => host.openSession(session.id),
+      'Session opened',
+    );
+    openSession.title = session.active
+      ? `Open active session: ${session.title}`
+      : `Open latest session: ${session.title}`;
+    actions.append(openSession);
+  }
   actions.append(
     actionButton(
       'Ask agent',
@@ -268,7 +281,71 @@ function buildCard(mr: MrItem, project: string): HTMLElement {
   return card;
 }
 
-function renderData(data: Extract<MrResponse, { ok: true }>): void {
+async function resolveSessionTargets(groups: ProjectGroup[]): Promise<Map<string, SessionTarget>> {
+  const targets = new Map<string, SessionTarget>();
+  const wanted = groups.filter((group) => group.mrs.length > 0 && (group.directories?.length ?? 0) > 0);
+  if (wanted.length === 0 || typeof host.listProjects !== 'function' || typeof host.listSessions !== 'function') {
+    return targets;
+  }
+  let projects: Array<{ id: string; directory: string }> = [];
+  try {
+    const snapshot = await host.listProjects();
+    projects = snapshot?.projects ?? [];
+  } catch {
+    return targets;
+  }
+  if (projects.length === 0) return targets;
+
+  const projectByDir = new Map<string, string>();
+  for (const project of projects) projectByDir.set(directoryKey(project.directory), project.id);
+  let worktrees: Map<string, string> | null = null;
+  for (const group of wanted) {
+    const dirs = group.directories ?? [];
+    let projectId: string | null = null;
+    for (const dir of dirs) {
+      const found = projectByDir.get(directoryKey(dir));
+      if (found) {
+        projectId = found;
+        break;
+      }
+    }
+    if (!projectId) {
+      if (!worktrees) {
+        worktrees = new Map();
+        for (const project of projects) {
+          try {
+            const snapshot = await host.listWorktrees(project.id);
+            for (const worktree of snapshot?.worktrees ?? []) {
+              if (worktree.status === 'invalid' || worktree.status === 'missing') continue;
+              const key = directoryKey(worktree.directory);
+              if (!worktrees.has(key)) worktrees.set(key, project.id);
+            }
+          } catch {
+            // A project may have no worktrees available.
+          }
+        }
+      }
+      for (const dir of dirs) {
+        const found = worktrees.get(directoryKey(dir));
+        if (found) {
+          projectId = found;
+          break;
+        }
+      }
+    }
+    if (!projectId) continue;
+    try {
+      const snapshot = await host.listSessions(projectId);
+      const target = pickSessionTarget(snapshot?.sessions ?? []);
+      if (target) targets.set(group.project, target);
+    } catch {
+      // Sessions capability may not be approved yet; cards simply omit the button.
+    }
+  }
+  return targets;
+}
+
+function renderData(data: Extract<MrResponse, { ok: true }>, sessionTargets: Map<string, SessionTarget>): void {
   clearBanner();
   hideContent();
   skeletonRoot.hidden = true;
@@ -314,7 +391,7 @@ function renderData(data: Extract<MrResponse, { ok: true }>): void {
     }
     const cards = div('group-cards');
     for (const mr of group.mrs) {
-      cards.append(buildCard(mr, group.project));
+      cards.append(buildCard(mr, group.project, sessionTargets.get(group.project) ?? null));
       shown += 1;
     }
     section.append(cards);
@@ -432,8 +509,10 @@ async function load(): Promise<void> {
       );
       return;
     }
+    const sessionTargets = await resolveSessionTargets(data.projects ?? []);
+    if (current !== loadSeq) return;
     hasRendered = true;
-    renderData(data);
+    renderData(data, sessionTargets);
   } catch (error) {
     if (current !== loadSeq) return;
     resetForDirectory();

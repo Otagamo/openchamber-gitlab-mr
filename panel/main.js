@@ -2862,6 +2862,28 @@ ${GUEST_UI_LOOK_CSS}`;
     };
   };
 
+  // panel/session-target.ts
+  var ACTIVE_ACTIVITIES = /* @__PURE__ */ new Set(["running", "retrying", "waiting-permission", "waiting-question"]);
+  function directoryKey(value) {
+    const normalized = value.trim().replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/$/, "");
+    return normalized.toLowerCase();
+  }
+  function pickSessionTarget(sessions) {
+    const open = sessions.filter((session) => !session.archivedAt);
+    const roots = open.filter((session) => !session.parentId);
+    const pool = roots.length > 0 ? roots : open;
+    if (pool.length === 0) return null;
+    const byUpdated = (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+    const active2 = pool.filter((session) => session.activity != null && ACTIVE_ACTIVITIES.has(session.activity)).sort(byUpdated)[0];
+    const chosen = active2 ?? pool.slice().sort(byUpdated)[0];
+    if (!chosen) return null;
+    return {
+      id: chosen.id,
+      title: (chosen.title ?? "").trim() || "Session",
+      active: Boolean(active2)
+    };
+  }
+
   // panel/main.ts
   var host = connectHost();
   var root = document.querySelector("#root");
@@ -2989,7 +3011,7 @@ ${GUEST_UI_LOOK_CSS}`;
     });
     return button2;
   }
-  function buildCard(mr, project) {
+  function buildCard(mr, project, session = null) {
     const card = div("mr-card");
     card.dataset.draft = mr.draft ? "true" : "false";
     const openButton = el2("button", "mr-open");
@@ -3023,6 +3045,15 @@ ${GUEST_UI_LOOK_CSS}`;
     const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}
 ${mr.web_url}
 Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
+    if (session) {
+      const openSession = actionButton(
+        "Open session",
+        () => host.openSession(session.id),
+        "Session opened"
+      );
+      openSession.title = session.active ? `Open active session: ${session.title}` : `Open latest session: ${session.title}`;
+      actions.append(openSession);
+    }
     actions.append(
       actionButton(
         "Ask agent",
@@ -3058,7 +3089,67 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     card.append(openButton, actions);
     return card;
   }
-  function renderData(data) {
+  async function resolveSessionTargets(groups) {
+    const targets = /* @__PURE__ */ new Map();
+    const wanted = groups.filter((group) => group.mrs.length > 0 && (group.directories?.length ?? 0) > 0);
+    if (wanted.length === 0 || typeof host.listProjects !== "function" || typeof host.listSessions !== "function") {
+      return targets;
+    }
+    let projects = [];
+    try {
+      const snapshot = await host.listProjects();
+      projects = snapshot?.projects ?? [];
+    } catch {
+      return targets;
+    }
+    if (projects.length === 0) return targets;
+    const projectByDir = /* @__PURE__ */ new Map();
+    for (const project of projects) projectByDir.set(directoryKey(project.directory), project.id);
+    let worktrees = null;
+    for (const group of wanted) {
+      const dirs = group.directories ?? [];
+      let projectId = null;
+      for (const dir of dirs) {
+        const found = projectByDir.get(directoryKey(dir));
+        if (found) {
+          projectId = found;
+          break;
+        }
+      }
+      if (!projectId) {
+        if (!worktrees) {
+          worktrees = /* @__PURE__ */ new Map();
+          for (const project of projects) {
+            try {
+              const snapshot = await host.listWorktrees(project.id);
+              for (const worktree of snapshot?.worktrees ?? []) {
+                if (worktree.status === "invalid" || worktree.status === "missing") continue;
+                const key = directoryKey(worktree.directory);
+                if (!worktrees.has(key)) worktrees.set(key, project.id);
+              }
+            } catch {
+            }
+          }
+        }
+        for (const dir of dirs) {
+          const found = worktrees.get(directoryKey(dir));
+          if (found) {
+            projectId = found;
+            break;
+          }
+        }
+      }
+      if (!projectId) continue;
+      try {
+        const snapshot = await host.listSessions(projectId);
+        const target = pickSessionTarget(snapshot?.sessions ?? []);
+        if (target) targets.set(group.project, target);
+      } catch {
+      }
+    }
+    return targets;
+  }
+  function renderData(data, sessionTargets) {
     clearBanner();
     hideContent();
     skeletonRoot.hidden = true;
@@ -3097,7 +3188,7 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
       }
       const cards = div("group-cards");
       for (const mr of group.mrs) {
-        cards.append(buildCard(mr, group.project));
+        cards.append(buildCard(mr, group.project, sessionTargets.get(group.project) ?? null));
         shown += 1;
       }
       section.append(cards);
@@ -3204,8 +3295,10 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
         );
         return;
       }
+      const sessionTargets = await resolveSessionTargets(data.projects ?? []);
+      if (current !== loadSeq) return;
       hasRendered = true;
-      renderData(data);
+      renderData(data, sessionTargets);
     } catch (error) {
       if (current !== loadSeq) return;
       resetForDirectory();

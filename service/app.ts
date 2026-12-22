@@ -284,7 +284,14 @@ export function createStatusService(options: StatusServiceOptions) {
     return {
       kind: 'ok',
       scope: 'current',
-      projects: [{ project: project.project, mrs: result.mrs, total: result.total }],
+      projects: [
+        {
+          project: project.project,
+          mrs: result.mrs,
+          total: result.total,
+          directories: directory ? [directory] : [],
+        },
+      ],
       checked: 1,
       warnings: [],
     };
@@ -320,8 +327,7 @@ export function createStatusService(options: StatusServiceOptions) {
     }
 
     // shortcut: display fetches at most 50 distinct GitLab projects per read; paginate if more are needed.
-    const entries: Array<{ key: string; project: string }> = [];
-    const seen = new Set<string>();
+    const entriesByKey = new Map<string, { key: string; project: string; directories: string[] }>();
     for (const rawDirectory of directories.slice(0, DISPLAY_MAX_PROJECTS)) {
       let resolved: ProjectResolution;
       try {
@@ -331,17 +337,26 @@ export function createStatusService(options: StatusServiceOptions) {
       }
       if (!resolved.ok || resolved.host !== configuredHostname) continue;
       const key = projectKey(host, resolved.project);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      entries.push({ key, project: resolved.project });
+      const entry = entriesByKey.get(key);
+      if (entry) {
+        const normalized = process.platform === 'win32' ? rawDirectory.toLowerCase() : rawDirectory;
+        if (!entry.directories.some((item) => (process.platform === 'win32' ? item.toLowerCase() : item) === normalized)) {
+          entry.directories.push(rawDirectory);
+        }
+        continue;
+      }
+      entriesByKey.set(key, { key, project: resolved.project, directories: [rawDirectory] });
     }
+    const entries = [...entriesByKey.values()];
 
     if (entries.length === 0) {
       if (warnings.length > 0) return { kind: 'error', message: warnings.join(' · '), tone: 'warning' };
       return { kind: 'ok', scope, projects: [], checked: 0, warnings: [] };
     }
 
-    const results = new Array<{ project: string; result: MergeRequestsResult } | undefined>(entries.length);
+    const results = new Array<{ project: string; directories: string[]; result: MergeRequestsResult } | undefined>(
+      entries.length,
+    );
     let cursor = 0;
     const ttlMs = Math.max(cacheTtlMs, DISPLAY_MULTI_CACHE_TTL_MS);
     const worker = async (): Promise<void> => {
@@ -350,10 +365,15 @@ export function createStatusService(options: StatusServiceOptions) {
         const entry = entries[index];
         if (!entry) break;
         try {
-          results[index] = { project: entry.project, result: await fetchProjectList(host, token, entry.project, ttlMs) };
+          results[index] = {
+            project: entry.project,
+            directories: entry.directories,
+            result: await fetchProjectList(host, token, entry.project, ttlMs),
+          };
         } catch (error) {
           results[index] = {
             project: entry.project,
+            directories: entry.directories,
             result: {
               ok: false,
               kind: 'network',
@@ -370,7 +390,12 @@ export function createStatusService(options: StatusServiceOptions) {
     for (const item of results) {
       if (!item) continue;
       if (item.result.ok) {
-        projects.push({ project: item.project, mrs: item.result.mrs, total: item.result.total });
+        projects.push({
+          project: item.project,
+          mrs: item.result.mrs,
+          total: item.result.total,
+          directories: item.directories,
+        });
       } else {
         warnings.push(`${item.project}: ${item.result.message}`);
       }
