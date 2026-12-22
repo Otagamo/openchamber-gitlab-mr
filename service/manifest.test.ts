@@ -12,8 +12,18 @@ test('package.json manifest parses with the installed OpenChamber SDK', () => {
     contributes?: {
       panel?: { id?: string; name?: string; icon?: string; entry?: string };
       statusSection?: { source?: { path?: string }; requiresProject?: boolean; title?: string };
-      service?: { entry?: string; runtime?: string };
-      settings?: Array<{ fields?: Array<{ id?: string; secret?: boolean }> }>;
+      service?: { entry?: string; runtime?: string; provides?: string[]; keepRunning?: boolean };
+      capabilities?: string[];
+      settings?: Array<{
+        title?: string;
+        fields?: Array<{
+          id?: string;
+          secret?: boolean;
+          type?: string;
+          default?: string;
+          options?: Array<{ value?: string; label?: string }>;
+        }>;
+      }>;
     };
   };
   assert.equal(manifest.contributes?.panel?.id, 'gitlab-mr');
@@ -23,7 +33,21 @@ test('package.json manifest parses with the installed OpenChamber SDK', () => {
   assert.equal(manifest.contributes?.statusSection?.requiresProject, true);
   assert.equal(manifest.contributes?.service?.entry, 'service/main.js');
   assert.equal(manifest.contributes?.service?.runtime, 'host');
+  assert.deepEqual(manifest.contributes?.service?.provides, ['opencode']);
+  assert.equal(manifest.contributes?.service?.keepRunning, true);
+  assert.deepEqual(manifest.contributes?.capabilities, ['notify']);
   const fields = manifest.contributes?.settings?.[0]?.fields ?? [];
   assert.deepEqual(fields.map((field) => field.id), ['host', 'token']);
   assert.equal(fields[1]?.secret, true);
+
+  const notifications = manifest.contributes?.settings?.[1];
+  assert.equal(notifications?.title, 'Notifications');
+  const watchFields = notifications?.fields ?? [];
+  assert.deepEqual(watchFields.map((field) => field.id), ['notify-scope', 'notify-interval']);
+  assert.equal(watchFields[0]?.type, 'select');
+  assert.equal(watchFields[0]?.default, 'all');
+  assert.deepEqual(watchFields[0]?.options?.map((option) => option.value), ['all', 'running', 'off']);
+  assert.equal(watchFields[1]?.type, 'select');
+  assert.equal(watchFields[1]?.default, '2');
+  assert.deepEqual(watchFields[1]?.options?.map((option) => option.value), ['1', '2', '5', '10']);
 });

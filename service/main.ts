@@ -15,6 +15,9 @@ const service = createStatusService({
   token,
   readSettings: () => serviceHost.readSettings(),
   fetchImpl: fetch,
+  env: process.env,
+  notify: (input) => serviceHost.notify(input),
+  logger: (message) => console.error(message),
 });
 
 const server = createServer(service.handle);
@@ -26,9 +29,11 @@ server.on('error', (error) => {
 
 server.listen(port, '127.0.0.1', () => {
   console.log(`gitlab-mr service listening on 127.0.0.1:${port}`);
+  service.startWatching();
 });
 
 function shutdown(): void {
+  service.stopWatching();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 2000).unref();
 }

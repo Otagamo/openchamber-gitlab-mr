@@ -8,6 +8,7 @@ import {
   type StatusServiceOptions,
 } from "./app.ts";
 import type { ProjectResolution } from "./git-remote.ts";
+import { createMemoryWatchStateStore } from "./notifications.ts";
 
 const SERVICE_TOKEN = "service-secret-token";
 const PAT = "pat-secret-token";
@@ -59,6 +60,12 @@ async function startService(options: TestServiceOptions = {}) {
     cacheTtlMs: options.cacheTtlMs ?? 10_000,
     timeoutMs: options.timeoutMs ?? 2_000,
     logger: options.logger ?? (() => {}),
+    env: options.env,
+    stateFilePath: options.stateFilePath,
+    stateStore: options.stateStore,
+    notify: options.notify,
+    getWatchDirectories: options.getWatchDirectories,
+    watchHeartbeatMs: options.watchHeartbeatMs,
   });
 
   const server: Server = createServer(service.handle);
@@ -70,10 +77,14 @@ async function startService(options: TestServiceOptions = {}) {
   return {
     base,
     fetchCalls,
+    service,
     advance: (ms: number) => {
       now += ms;
     },
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: async () => {
+      service.stopWatching();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
   };
 }
 
@@ -328,6 +339,181 @@ test("panel /mrs reports configuration and API failures", async (t) => {
   assert.equal(serverError.body.ok, false);
   assert.equal(serverError.body.kind, "error");
   assert.match(serverError.body.message, /GitLab answered HTTP 500/);
+});
+
+test("watch check baselines projects silently and notifies only new merge requests", async (t) => {
+  const store = createMemoryWatchStateStore();
+  const sent: Array<{ title: string; body?: string; tag?: string; showWhenFocused?: boolean }> = [];
+  const urls: string[] = [];
+  const bodyFor = (iids: number[]) =>
+    iids.map((iid) => ({
+      iid,
+      title: `Change ${iid}`,
+      web_url: `https://gitlab.wefor.com.br/desenvolvimento/app/-/merge_requests/${iid}`,
+      source_branch: `feature/${iid}`,
+      target_branch: "main",
+      draft: false,
+      author: { username: "otagamo" },
+    }));
+  const queue: unknown[][] = [bodyFor([10]), bodyFor([10, 11]), bodyFor([10, 11])];
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    urls.push(String(input));
+    const next = queue.shift() ?? bodyFor([10, 11]);
+    return new Response(JSON.stringify(next), {
+      status: 200,
+      headers: { "x-total": String(next.length) },
+    });
+  }) as typeof fetch;
+  const svc = await startService({
+    fetchImpl,
+    stateStore: store,
+    notify: async (input) => {
+      sent.push(input);
+      return { delivered: true };
+    },
+    getWatchDirectories: async () => ["C:\\Projetos\\app"],
+  });
+  t.after(() => svc.close());
+
+  const baseline = await req(svc.base, "/check", { method: "POST" });
+  assert.equal(baseline.status, 200);
+  assert.equal(baseline.body.ok, true);
+  assert.equal(baseline.body.ran, true);
+  assert.equal(baseline.body.watched, 1);
+  assert.equal(baseline.body.baselined, 1);
+  assert.deepEqual(baseline.body.newMergeRequests, []);
+  assert.equal(sent.length, 0);
+  assert.match(urls[0]!, /order_by=created_at/);
+  assert.match(urls[0]!, /per_page=20/);
+  const firstState = Object.values(store.snapshot().projects)[0];
+  assert.equal(firstState?.lastIid, 10);
+
+  const changed = await req(svc.base, "/check", { method: "POST" });
+  assert.equal(changed.body.baselined, 0);
+  assert.equal(changed.body.newMergeRequests.length, 1);
+  assert.equal(changed.body.newMergeRequests[0].iid, 11);
+  assert.equal(changed.body.notifications.length, 1);
+  assert.equal(changed.body.notifications[0].delivered, true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.title, "New merge request !11 in desenvolvimento/app");
+  assert.equal(sent[0]?.showWhenFocused, true);
+  assert.match(sent[0]?.tag ?? "", /gitlab-mr:desenvolvimento\/app/);
+  assert.equal(Object.values(store.snapshot().projects)[0]?.lastIid, 11);
+  assert.ok(!changed.text.includes(PAT));
+
+  const quiet = await req(svc.base, "/check", { method: "POST" });
+  assert.equal(quiet.body.newMergeRequests.length, 0);
+  assert.equal(sent.length, 1);
+
+  assert.equal((await req(svc.base, "/check", {}, false)).status, 401);
+  assert.equal((await req(svc.base, "/check")).status, 405);
+});
+
+test("watch check skips off, missing configuration and reports API failures", async (t) => {
+  const off = await startService({
+    settings: { host: "gitlab.wefor.com.br", token: PAT, "notify-scope": "off" },
+    stateStore: createMemoryWatchStateStore(),
+    getWatchDirectories: async () => ["C:\\Projetos\\app"],
+  });
+  t.after(() => off.close());
+  const offResult = await req(off.base, "/check", { method: "POST" });
+  assert.equal(offResult.body.ok, true);
+  assert.equal(offResult.body.ran, false);
+  assert.equal(offResult.body.reason, "off");
+
+  const unconfigured = await startService({
+    settings: { host: "gitlab.wefor.com.br", token: "" },
+    stateStore: createMemoryWatchStateStore(),
+    getWatchDirectories: async () => ["C:\\Projetos\\app"],
+  });
+  t.after(() => unconfigured.close());
+  const unconfiguredResult = await req(unconfigured.base, "/check", { method: "POST" });
+  assert.equal(unconfiguredResult.body.ok, false);
+  assert.equal(unconfiguredResult.body.ran, false);
+  assert.equal(unconfiguredResult.body.reason, "not-configured");
+
+  const broken = await startService({
+    settings: { host: "gitlab.wefor.com.br", token: PAT, "notify-scope": "running" },
+    stateStore: createMemoryWatchStateStore(),
+    getWatchDirectories: async () => ["C:\\Projetos\\app"],
+    fetchImpl: (async () => new Response("oops", { status: 500 })) as typeof fetch,
+  });
+  t.after(() => broken.close());
+  const failed = await req(broken.base, "/check", { method: "POST" });
+  assert.equal(failed.body.ok, false);
+  assert.equal(failed.body.watched, 1);
+  assert.equal(failed.body.errors.length, 1);
+  assert.match(failed.body.errors[0], /GitLab answered HTTP 500/);
+
+  const noDirs = await startService({
+    stateStore: createMemoryWatchStateStore(),
+    getWatchDirectories: async () => {
+      throw new Error("OpenCode offline");
+    },
+  });
+  t.after(() => noDirs.close());
+  const noDirsResult = await req(noDirs.base, "/check", { method: "POST" });
+  assert.equal(noDirsResult.body.ok, false);
+  assert.match(noDirsResult.body.errors[0], /OpenCode offline/);
+});
+
+test("keepRunning watcher polls on start and again when the interval is due", async (t) => {
+  const key = "gitlab.wefor.com.br\ndesenvolvimento/app";
+  const store = createMemoryWatchStateStore({
+    version: 1,
+    projects: { [key]: { lastIid: 0, project: "desenvolvimento/app" } },
+  });
+  let fetches = 0;
+  const sent: string[] = [];
+  const fetchImpl = (async () => {
+    fetches += 1;
+    return new Response(
+      JSON.stringify([
+        {
+          iid: 12,
+          title: "Fix login",
+          web_url: "https://gitlab.wefor.com.br/desenvolvimento/app/-/merge_requests/12",
+          source_branch: "feature/login",
+          target_branch: "main",
+          draft: false,
+          author: { username: "otagamo" },
+        },
+      ]),
+      { status: 200, headers: { "x-total": "1" } },
+    );
+  }) as typeof fetch;
+  const svc = await startService({
+    settings: { host: "gitlab.wefor.com.br", token: PAT, "notify-interval": "1" },
+    fetchImpl,
+    stateStore: store,
+    notify: async (input) => {
+      sent.push(input.title);
+      return { delivered: true };
+    },
+    getWatchDirectories: async () => ["C:\\Projetos\\app"],
+    watchHeartbeatMs: 10,
+  });
+  t.after(() => svc.close());
+
+  svc.service.startWatching();
+  const waitFor = async (check: () => boolean): Promise<void> => {
+    const deadline = Date.now() + 1_000;
+    while (!check() && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(check(), "condition not reached before timeout");
+  };
+  await waitFor(() => sent.length === 1 && fetches === 1);
+  assert.equal(sent[0], "New merge request !12 in desenvolvimento/app");
+  assert.equal(Object.values(store.snapshot().projects)[0]?.lastIid, 12);
+
+  svc.advance(60_000);
+  await waitFor(() => fetches === 2);
+  assert.equal(sent.length, 1);
+  svc.service.stopWatching();
+  const stoppedAt = fetches;
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(fetches, stoppedAt);
 });
 
 test("normalizeHost accepts bare hosts and rejects insecure or malformed values", () => {

@@ -10,7 +10,7 @@
     "build:service": "esbuild service/main.ts --bundle --platform=node --format=esm --target=node20 --outfile=service/main.js",
     "build:panel": "esbuild panel/main.ts --bundle --platform=browser --format=iife --target=es2020 --outfile=panel/main.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --test service/git-remote.test.ts service/status-view.test.ts service/gitlab.test.ts service/app.test.ts service/manifest.test.ts",
+    "test": "node --test service/git-remote.test.ts service/status-view.test.ts service/gitlab.test.ts service/notifications.test.ts service/opencode.test.ts service/app.test.ts service/manifest.test.ts",
     "check": "npm run typecheck && npm run build && npm test"
   },
   "openchamber": {
@@ -35,8 +35,15 @@
       },
       "service": {
         "entry": "service/main.js",
-        "runtime": "host"
+        "runtime": "host",
+        "provides": [
+          "opencode"
+        ],
+        "keepRunning": true
       },
+      "capabilities": [
+        "notify"
+      ],
       "settings": [
         {
           "title": "GitLab",
@@ -54,6 +61,57 @@
               "label": "Access token (read_api)",
               "secret": true,
               "description": "Read-only personal access token; read only by the local service."
+            }
+          ]
+        },
+        {
+          "title": "Notifications",
+          "fields": [
+            {
+              "id": "notify-scope",
+              "type": "select",
+              "label": "Projects to watch",
+              "default": "all",
+              "options": [
+                {
+                  "value": "all",
+                  "label": "All registered projects"
+                },
+                {
+                  "value": "running",
+                  "label": "Projects with running sessions"
+                },
+                {
+                  "value": "off",
+                  "label": "Off"
+                }
+              ],
+              "description": "Which projects the local service polls for new merge requests."
+            },
+            {
+              "id": "notify-interval",
+              "type": "select",
+              "label": "Check interval",
+              "default": "2",
+              "options": [
+                {
+                  "value": "1",
+                  "label": "Every minute"
+                },
+                {
+                  "value": "2",
+                  "label": "Every 2 minutes"
+                },
+                {
+                  "value": "5",
+                  "label": "Every 5 minutes"
+                },
+                {
+                  "value": "10",
+                  "label": "Every 10 minutes"
+                }
+              ],
+              "description": "How often watched projects are checked for new merge requests."
             }
           ]
         }

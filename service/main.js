@@ -212,6 +212,10 @@ var QUOTA_PROVIDER_IDLE_MS = 10 * 6e4;
 var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
 
+// service/app.ts
+import { tmpdir } from "node:os";
+import { join as join2 } from "node:path";
+
 // service/gitlab.ts
 function cleanText(value, max) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -256,8 +260,8 @@ async function listMergeRequests(input) {
   const query = new URLSearchParams({
     state: "opened",
     scope: "all",
-    order_by: "updated_at",
-    sort: "desc",
+    order_by: input.orderBy ?? "updated_at",
+    sort: input.sort ?? "desc",
     per_page: String(perPage)
   });
   let response;
@@ -515,9 +519,189 @@ function buildStatusView(input) {
   };
 }
 
+// service/opencode.ts
+import { resolve as resolve2 } from "node:path";
+function looksLikeDirectory(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return trimmed.startsWith("/") || /^[A-Za-z]:[\\/]/.test(trimmed) || trimmed.startsWith("\\\\");
+}
+function normalizeDirectory(value) {
+  return resolve2(value.trim());
+}
+function dedupeDirectories(values) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const value of values) {
+    const normalized = normalizeDirectory(value);
+    const key = process.platform === "win32" ? normalized.toLowerCase() : normalized;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(normalized);
+  }
+  return out;
+}
+function extractOpenCodeDirectories(payload) {
+  const found = [];
+  const visited = /* @__PURE__ */ new Set();
+  const visit = (value, depth) => {
+    if (value == null || depth > 6) return;
+    if (typeof value === "string") {
+      if (looksLikeDirectory(value)) found.push(value);
+      return;
+    }
+    if (typeof value !== "object") return;
+    if (visited.has(value)) return;
+    visited.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+    const record = value;
+    for (const child of Object.values(record)) visit(child, depth + 1);
+  };
+  visit(payload, 0);
+  return dedupeDirectories(found);
+}
+async function readOpenCodeDirectories(scope, env, fetchImpl = fetch) {
+  const base = env.OPENCHAMBER_OPENCODE_URL?.trim();
+  const token2 = env.OPENCHAMBER_SERVICE_TOKEN ?? "";
+  if (!base || !token2) {
+    throw new Error("OpenCode access unavailable in this service environment.");
+  }
+  const route = scope === "running" ? "/api/session/active" : "/api/project";
+  const response = await fetchImpl(`${base.replace(/\/+$/, "")}${route}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${token2}`,
+      Accept: "application/json"
+    },
+    signal: AbortSignal.timeout(8e3)
+  });
+  if (!response.ok) {
+    throw new Error(`OpenCode answered HTTP ${response.status} for ${route}.`);
+  }
+  const text = await response.text();
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(`OpenCode returned invalid JSON for ${route}.`);
+  }
+  return extractOpenCodeDirectories(parsed);
+}
+
+// service/notifications.ts
+import { mkdir, readFile as readFile2, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+var TITLE_MAX2 = 120;
+var BODY_MAX = 500;
+var TAG_MAX = 128;
+var MAX_NOTIFICATIONS_PER_CYCLE = 5;
+var INTERVAL_CHOICES_MINUTES = [1, 2, 5, 10];
+var DEFAULT_INTERVAL_MINUTES = 2;
+function emptyWatchState() {
+  return { version: 1, projects: {} };
+}
+function parseWatchConfig(settings) {
+  const scopeRaw = (settings["notify-scope"] ?? "all").trim();
+  const scope = scopeRaw === "running" || scopeRaw === "off" ? scopeRaw : "all";
+  const minutes = Number((settings["notify-interval"] ?? String(DEFAULT_INTERVAL_MINUTES)).trim());
+  const intervalMinutes = INTERVAL_CHOICES_MINUTES.includes(minutes) ? minutes : DEFAULT_INTERVAL_MINUTES;
+  return { scope, intervalMs: intervalMinutes * 6e4 };
+}
+function projectKey(host, project) {
+  return `${host}
+${project}`;
+}
+function clip2(value, max) {
+  const flat = value.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  return `${flat.slice(0, Math.max(0, max - 1)).trimEnd()}\u2026`;
+}
+function sanitizeState(raw) {
+  if (!raw || typeof raw !== "object") return emptyWatchState();
+  const input = raw;
+  if (input.version !== 1 || !input.projects || typeof input.projects !== "object") {
+    return emptyWatchState();
+  }
+  const projects = {};
+  for (const [key, value] of Object.entries(input.projects)) {
+    if (!value || typeof value !== "object") continue;
+    const entry = value;
+    if (typeof entry.lastIid !== "number" || !Number.isFinite(entry.lastIid) || entry.lastIid < 0) continue;
+    if (typeof entry.project !== "string" || !entry.project) continue;
+    projects[key] = { lastIid: Math.floor(entry.lastIid), project: entry.project };
+  }
+  return { version: 1, projects };
+}
+function createFileWatchStateStore(filePath) {
+  return {
+    async load() {
+      try {
+        const text = await readFile2(filePath, "utf8");
+        return sanitizeState(JSON.parse(text));
+      } catch {
+        return emptyWatchState();
+      }
+    },
+    async save(state) {
+      await mkdir(dirname(filePath), { recursive: true });
+      const tmp = `${filePath}.${process.pid}.tmp`;
+      await writeFile(tmp, `${JSON.stringify(state)}
+`, { encoding: "utf8", mode: 384 });
+      await rename(tmp, filePath);
+    }
+  };
+}
+function buildNotifications(groups) {
+  const nonEmpty = groups.filter((group) => group.mrs.length > 0);
+  if (nonEmpty.length === 0) return [];
+  const out = [];
+  const direct = nonEmpty.slice(0, MAX_NOTIFICATIONS_PER_CYCLE - 1);
+  for (const group of direct) {
+    const count = group.mrs.length;
+    const title = count === 1 ? `New merge request !${group.mrs[0]?.iid} in ${group.project}` : `${count} new merge requests in ${group.project}`;
+    const body = group.mrs.map((mr) => `!${mr.iid} ${mr.title}`).join(" \xB7 ");
+    out.push({
+      title: clip2(title, TITLE_MAX2),
+      body: clip2(body, BODY_MAX),
+      tag: clip2(`gitlab-mr:${group.project}`, TAG_MAX)
+    });
+  }
+  const rest = nonEmpty.slice(MAX_NOTIFICATIONS_PER_CYCLE - 1);
+  if (rest.length > 0) {
+    if (rest.length === 1) {
+      const group = rest[0];
+      const count = group.mrs.length;
+      const title = count === 1 ? `New merge request !${group.mrs[0]?.iid} in ${group.project}` : `${count} new merge requests in ${group.project}`;
+      const body = group.mrs.map((mr) => `!${mr.iid} ${mr.title}`).join(" \xB7 ");
+      out.push({
+        title: clip2(title, TITLE_MAX2),
+        body: clip2(body, BODY_MAX),
+        tag: clip2(`gitlab-mr:${group.project}`, TAG_MAX)
+      });
+    } else {
+      const total = rest.reduce((sum, group) => sum + group.mrs.length, 0);
+      const title = `${total} new merge requests in ${rest.length} more projects`;
+      const body = rest.map((group) => `${group.project}: ${group.mrs.map((mr) => `!${mr.iid} ${mr.title}`).join(", ")}`).join(" \xB7 ");
+      out.push({
+        title: clip2(title, TITLE_MAX2),
+        body: clip2(body, BODY_MAX),
+        tag: "gitlab-mr:more"
+      });
+    }
+  }
+  return out.slice(0, MAX_NOTIFICATIONS_PER_CYCLE);
+}
+
 // service/app.ts
 var SETTINGS_DEFAULTS = { hostDefault: "gitlab.com" };
 var BODY_MAX_BYTES = 16384;
+var WATCH_PER_PAGE = 20;
+var WATCH_CONCURRENCY = 4;
+var WATCH_MAX_DIRECTORIES = 200;
+var DEFAULT_HEARTBEAT_MS = 3e4;
 function normalizeHost(value) {
   const raw = (value ?? "").trim();
   if (!raw) return null;
@@ -572,6 +756,22 @@ function createStatusService(options) {
   const logger = options.logger ?? ((message) => process.stderr.write(`${message}
 `));
   const cache = /* @__PURE__ */ new Map();
+  const env = options.env ?? process.env;
+  const observedDirectories = /* @__PURE__ */ new Set();
+  const statePath = options.stateFilePath ?? join2(
+    env.OPENCHAMBER_SERVICE_DATA_DIR?.trim() || join2(tmpdir(), "openchamber-gitlab-mr"),
+    "watch-state.json"
+  );
+  const stateStore = options.stateStore ?? createFileWatchStateStore(statePath);
+  const defaultWatchDirectories = async (scope) => {
+    try {
+      return await readOpenCodeDirectories(scope, env);
+    } catch (error) {
+      logger(`gitlab-mr watch: ${error instanceof Error ? error.message : String(error)}`);
+      return [...observedDirectories];
+    }
+  };
+  const getWatchDirectories = options.getWatchDirectories ?? defaultWatchDirectories;
   const getSettings = async () => {
     const settings = await options.readSettings();
     const host = normalizeHost(settings.host ?? SETTINGS_DEFAULTS.hostDefault);
@@ -658,9 +858,227 @@ ${project.project}`;
     }
     return { ok: false, message: state.message, kind: state.kind };
   };
+  const emptyCheck = (scope) => ({
+    ok: true,
+    ran: false,
+    scope,
+    watched: 0,
+    baselined: 0,
+    newMergeRequests: [],
+    notifications: [],
+    errors: []
+  });
+  let pollPromise = null;
+  let lastPollAt = 0;
+  let watching = false;
+  let heartbeatTimer = null;
+  const heartbeatMs = options.watchHeartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+  const runWatchCycle = async () => {
+    let rawSettings;
+    try {
+      rawSettings = await options.readSettings();
+    } catch {
+      const result2 = emptyCheck("all");
+      result2.ok = false;
+      result2.reason = "Could not read the extension settings.";
+      return result2;
+    }
+    const watch = parseWatchConfig(rawSettings);
+    const result = emptyCheck(watch.scope);
+    if (watch.scope === "off") {
+      result.reason = "off";
+      return result;
+    }
+    const host = normalizeHost(rawSettings.host ?? SETTINGS_DEFAULTS.hostDefault);
+    const token2 = (rawSettings.token ?? "").trim();
+    if (!host || !token2) {
+      result.ok = false;
+      result.reason = "not-configured";
+      return result;
+    }
+    result.ran = true;
+    const configuredHostname = hostnameOf(host);
+    let directories;
+    try {
+      directories = await getWatchDirectories(watch.scope);
+    } catch (error) {
+      result.ok = false;
+      result.errors.push(
+        `Could not list watched projects: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return result;
+    }
+    const projects = /* @__PURE__ */ new Map();
+    for (const directory of directories.slice(0, WATCH_MAX_DIRECTORIES)) {
+      let resolved;
+      try {
+        resolved = await resolveProject(directory, configuredHostname);
+      } catch {
+        continue;
+      }
+      if (!resolved.ok) continue;
+      if (resolved.host !== configuredHostname) continue;
+      const key = projectKey(host, resolved.project);
+      if (!projects.has(key)) projects.set(key, { project: resolved.project, directory });
+    }
+    result.watched = projects.size;
+    if (projects.size === 0) return result;
+    const entries = [...projects.entries()].map(([key, value]) => ({ key, project: value.project }));
+    const fetched = new Array(entries.length);
+    let cursor = 0;
+    const worker = async () => {
+      while (true) {
+        const index = cursor++;
+        if (index >= entries.length) break;
+        const entry = entries[index];
+        try {
+          const listed = await listMergeRequests({
+            fetchImpl,
+            host,
+            token: token2,
+            project: entry.project,
+            perPage: WATCH_PER_PAGE,
+            timeoutMs,
+            orderBy: "created_at",
+            sort: "desc"
+          });
+          fetched[index] = listed.ok ? { key: entry.key, project: entry.project, ok: true, mrs: listed.mrs } : { key: entry.key, project: entry.project, ok: false, message: listed.message };
+        } catch (error) {
+          fetched[index] = {
+            key: entry.key,
+            project: entry.project,
+            ok: false,
+            message: error instanceof Error ? error.message : "Could not list merge requests."
+          };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(WATCH_CONCURRENCY, entries.length) }, worker));
+    let state;
+    try {
+      state = await stateStore.load();
+    } catch (error) {
+      result.errors.push(
+        `Could not read watch state: ${error instanceof Error ? error.message : String(error)}`
+      );
+      state = emptyWatchState();
+    }
+    let stateChanged = false;
+    let baselined = 0;
+    const newGroups = [];
+    for (const item of fetched) {
+      if (!item.ok) {
+        result.errors.push(`${item.project}: ${item.message}`);
+        continue;
+      }
+      const mrs = item.mrs.slice().sort((a, b) => a.iid - b.iid);
+      const currentMax = mrs.reduce((max, mr) => Math.max(max, mr.iid), 0);
+      const existing = state.projects[item.key];
+      if (!existing) {
+        state.projects[item.key] = { lastIid: currentMax, project: item.project };
+        stateChanged = true;
+        baselined += 1;
+        continue;
+      }
+      const newOnes = mrs.filter((mr) => mr.iid > existing.lastIid);
+      if (currentMax > existing.lastIid) {
+        existing.lastIid = currentMax;
+        existing.project = item.project;
+        stateChanged = true;
+      }
+      if (newOnes.length > 0) newGroups.push({ project: item.project, mrs: newOnes });
+    }
+    result.baselined = baselined;
+    newGroups.sort((a, b) => a.project.localeCompare(b.project));
+    result.newMergeRequests = newGroups.flatMap(
+      (group) => group.mrs.map((mr) => ({
+        project: group.project,
+        iid: mr.iid,
+        title: mr.title,
+        web_url: mr.web_url
+      }))
+    );
+    if (stateChanged) {
+      try {
+        await stateStore.save(state);
+      } catch (error) {
+        result.errors.push(
+          `Could not save watch state: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+    if (newGroups.length > 0) {
+      const messages = buildNotifications(newGroups);
+      for (const message of messages) {
+        const delivery = { ...message, delivered: null };
+        if (!options.notify) {
+          delivery.reason = "notify-unavailable";
+          result.notifications.push(delivery);
+          continue;
+        }
+        try {
+          const answer = await options.notify({ ...message, showWhenFocused: true });
+          if (answer && typeof answer === "object") {
+            const record = answer;
+            if (typeof record.delivered === "boolean") delivery.delivered = record.delivered;
+            if (typeof record.reason === "string") delivery.reason = record.reason;
+          }
+        } catch (error) {
+          delivery.delivered = false;
+          delivery.reason = error instanceof Error ? error.message : String(error);
+        }
+        result.notifications.push(delivery);
+      }
+    }
+    result.ok = result.errors.length === 0;
+    return result;
+  };
+  const checkWatch = () => {
+    if (pollPromise) return pollPromise;
+    lastPollAt = now();
+    pollPromise = runWatchCycle().finally(() => {
+      pollPromise = null;
+    });
+    return pollPromise;
+  };
+  const scheduleHeartbeat = () => {
+    if (!watching) return;
+    heartbeatTimer = setTimeout(() => {
+      void heartbeat();
+    }, heartbeatMs);
+    heartbeatTimer.unref?.();
+  };
+  const heartbeat = async () => {
+    if (!watching) return;
+    try {
+      const raw = await options.readSettings();
+      const config = parseWatchConfig(raw);
+      if (config.scope !== "off" && (lastPollAt === 0 || now() - lastPollAt >= config.intervalMs)) {
+        await checkWatch();
+      }
+    } catch (error) {
+      logger(`gitlab-mr watch heartbeat: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      scheduleHeartbeat();
+    }
+  };
+  const startWatching = () => {
+    if (watching) return;
+    watching = true;
+    lastPollAt = 0;
+    void heartbeat();
+  };
+  const stopWatching = () => {
+    watching = false;
+    if (heartbeatTimer) {
+      clearTimeout(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  };
   const directoryFrom = (req, url) => {
     const headerDirectory = req.headers["x-openchamber-directory"];
     const directory = url.searchParams.get("directory")?.trim() || (typeof headerDirectory === "string" ? headerDirectory.trim() : "");
+    if (directory) observedDirectories.add(directory);
     return directory || null;
   };
   const route = async (req, res) => {
@@ -675,6 +1093,14 @@ ${project.project}`;
         return;
       }
       json(res, 200, { ok: true });
+      return;
+    }
+    if (url.pathname === "/check") {
+      if (req.method !== "POST") {
+        json(res, 405, { error: "method-not-allowed" });
+        return;
+      }
+      json(res, 200, await checkWatch());
       return;
     }
     if (url.pathname === "/mrs") {
@@ -723,7 +1149,13 @@ ${project.project}`;
       }
     });
   };
-  return { handle, clearCache: () => cache.clear() };
+  return {
+    handle,
+    clearCache: () => cache.clear(),
+    checkWatch,
+    startWatching,
+    stopWatching
+  };
 }
 
 // service/main.ts
@@ -737,7 +1169,10 @@ var serviceHost = createServiceHost({ env: process.env });
 var service = createStatusService({
   token,
   readSettings: () => serviceHost.readSettings(),
-  fetchImpl: fetch
+  fetchImpl: fetch,
+  env: process.env,
+  notify: (input) => serviceHost.notify(input),
+  logger: (message) => console.error(message)
 });
 var server = createServer(service.handle);
 server.on("error", (error) => {
@@ -746,8 +1181,10 @@ server.on("error", (error) => {
 });
 server.listen(port, "127.0.0.1", () => {
   console.log(`gitlab-mr service listening on 127.0.0.1:${port}`);
+  service.startWatching();
 });
 function shutdown() {
+  service.stopWatching();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 2e3).unref();
 }

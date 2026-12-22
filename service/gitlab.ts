@@ -29,6 +29,8 @@ export type ListMergeRequestsInput = {
   project: string;
   perPage?: number;
   timeoutMs?: number;
+  orderBy?: 'updated_at' | 'created_at';
+  sort?: 'asc' | 'desc';
 };
 
 function cleanText(value: unknown, max: number): string {
@@ -86,8 +88,8 @@ export async function listMergeRequests(input: ListMergeRequestsInput): Promise<
   const query = new URLSearchParams({
     state: 'opened',
     scope: 'all',
-    order_by: 'updated_at',
-    sort: 'desc',
+    order_by: input.orderBy ?? 'updated_at',
+    sort: input.sort ?? 'desc',
     per_page: String(perPage),
   });
 
