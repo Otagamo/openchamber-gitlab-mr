@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="docs/images/panel-overview.png" width="360" alt="GitLab MRs panel in OpenChamber showing open merge requests grouped by project">
-</p>
-
 <h1 align="center">GitLab MRs for OpenChamber</h1>
 
 <p align="center">
