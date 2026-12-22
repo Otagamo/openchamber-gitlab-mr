@@ -1,81 +1,81 @@
 <p align="center">
-  <img src="docs/images/panel-overview.png" width="360" alt="Painel GitLab MRs no OpenChamber mostrando merge requests abertos agrupados por projeto">
+  <img src="docs/images/panel-overview.png" width="360" alt="GitLab MRs panel in OpenChamber showing open merge requests grouped by project">
 </p>
 
-<h1 align="center">GitLab MRs para OpenChamber</h1>
+<h1 align="center">GitLab MRs for OpenChamber</h1>
 
 <p align="center">
-  <strong>Seus merge requests do GitLab na palma da mão, dentro do OpenChamber.</strong><br>
-  Veja o que está aberto, abra a sessão certa e peça uma revisão ao agente — sem ficar pulando entre abas do navegador.
+  <strong>Your GitLab merge requests, right inside OpenChamber.</strong><br>
+  See what is open, jump to the right session, and ask your agent for a review — without hopping between browser tabs.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/OpenChamber-%3E%3D%202.11.1-2f81f7?style=flat-square" alt="Requer OpenChamber 2.11.1 ou superior">
-  <img src="https://img.shields.io/badge/GitLab-API%20v4-fc6d26?style=flat-square" alt="Usa a API v4 do GitLab">
-  <img src="https://img.shields.io/badge/token-read__api-1f883d?style=flat-square" alt="Token com permissão mínima read_api">
+  <img src="https://img.shields.io/badge/OpenChamber-%3E%3D%202.11.1-2f81f7?style=flat-square" alt="Requires OpenChamber 2.11.1 or later">
+  <img src="https://img.shields.io/badge/GitLab-API%20v4-fc6d26?style=flat-square" alt="Uses the GitLab v4 API">
+  <img src="https://img.shields.io/badge/token-read__api-1f883d?style=flat-square" alt="Minimum-permission read_api token">
 </p>
 
 ---
 
-## O que é esta extensão?
+## What is this extension?
 
-A **GitLab MRs** é uma extensão do [OpenChamber](https://docs.openchamber.dev/sdk/) que mostra, em um painel lateral, todos os **merge requests abertos** dos projetos com que você está trabalhando — e ainda coloca um resumo deles na seção **Work Status** do próprio OpenChamber.
+**GitLab MRs** is an [OpenChamber](https://docs.openchamber.dev/sdk/) extension that shows all **open merge requests** from the projects you are working on in a side panel — and also adds a compact summary to OpenChamber's native **Work Status** section.
 
-Ela foi pensada para o dia a dia de quem desenvolve:
+It is built for everyday development:
 
-- você abre o OpenChamber e já vê quais MRs estão esperando por você;
-- cada MR aparece agrupado pelo projeto, com `!iid`, branch, tempo desde a última atualização e autor;
-- com um clique você abre a **sessão do projeto**, o **MR no GitLab**, pede uma **revisão para o agente** ou **anexa o MR ao chat**;
-- se aparecer um MR novo enquanto você trabalha, a extensão pode avisar por **notificação**.
+- open OpenChamber and immediately see which merge requests are waiting for you;
+- each MR is grouped by project, with `!iid`, branches, time since last update, and author;
+- one click opens the project's **session**, opens the **MR on GitLab**, sends a **review prompt to the agent**, or **attaches the MR to your chat**;
+- when a new MR appears while you work, the extension can notify you.
 
-Tudo é somente leitura no GitLab: a extensão consulta MRs abertos, mas **não faz merge, comentário, alteração de label nem push**.
+Everything is read-only on GitLab: the extension reads open merge requests, but **never merges, comments, edits labels, pushes, or changes anything**.
 
 ---
 
-## Para que serve na prática?
+## What is it good for?
 
-| Situação | O que a extensão faz por você |
+| Situation | What the extension does for you |
 | --- | --- |
-| Você quer saber o que está aberto nos seus projetos | Lista os MRs abertos agrupados por projeto, com contagem e escopo configurável |
-| Precisa revisar um MR sem perder o contexto da sessão | Botão **Ask agent** coloca um prompt de revisão completo no chat do OpenChamber |
-| Quer ver o MR no GitLab rapidamente | Botão **Browse** abre o MR no navegador e mantém o painel da extensão ativo |
-| O MR é de outro projeto que está com sessão em andamento | Botão **Session** troca para a sessão ativa/mais recente desse projeto |
-| Quer usar o MR como contexto no chat | Botão **Attach** adiciona um chip do MR no composer da conversa |
-| Acabou de abrir um MR e você quer ser avisado | Monitor em background envia notificação de novos MRs |
+| You want to know what is open across your projects | Lists open MRs grouped by project with counts and a configurable scope |
+| You need to review an MR without losing session context | **Ask agent** puts a complete review prompt into the OpenChamber chat |
+| You just want to open the MR on GitLab | **Browse** opens the MR in your browser and keeps the extension panel active |
+| The MR belongs to another project with a running session | **Session** switches to that project's active/latest session |
+| You want to use the MR as chat context | **Attach** adds an MR chip to the chat composer |
+| A new MR was just opened and you want to know | The background monitor sends a notification for new MRs |
 
 ---
 
-## Primeiro passo: crie um token do GitLab com permissão mínima
+## First step: create a GitLab token with minimum permissions
 
-> **Importante:** a extensão só precisa **ler** merge requests. Crie um token novo, só para ela, com o menor acesso possível.
+> **Important:** the extension only needs to **read** merge requests. Create a new token just for it, with the least privilege possible.
 
-### Passo a passo no GitLab
+### Step by step in GitLab
 
-1. Entre no seu GitLab (por exemplo, `https://gitlab.wefor.com.br`).
-2. Clique na sua foto no canto superior direito → **Preferences** (ou **User settings**) → **Access Tokens**.
-3. Clique em **Add new token** (ou **New token**).
-4. Dê um nome fácil de reconhecer, por exemplo `openchamber-gitlab-mr`.
-5. Escolha uma **validade curta** — recomendado **30 dias**.
-6. Em **Scopes**, marque **somente `read_api`**:
+1. Sign in to your GitLab (for example, `https://gitlab.wefor.com.br`).
+2. Click your avatar in the top-right corner → **Preferences** (or **User settings**) → **Access Tokens**.
+3. Click **Add new token** (or **New token**).
+4. Give it a recognizable name, for example `openchamber-gitlab-mr`.
+5. Choose a **short expiration** — **30 days** is recommended.
+6. Under **Scopes**, select **only `read_api`**:
 
-   | Escopo | Marcar? | Por quê |
+   | Scope | Select? | Why |
    | --- | --- | --- |
-   | `read_api` | Sim, é o único necessário | Permite ler os merge requests dos projetos que seu usuário acessa |
-   | `api` | Não | Daria permissão de escrita (comentários, merge, alterações) |
-   | `read_repository` / `write_repository` | Não | A extensão não clona nem altera código |
-   | `read_user` | Não | A extensão não precisa ler seu perfil |
+   | `read_api` | Yes — the only one needed | Allows reading merge requests from projects your user can access |
+   | `api` | No | Would grant write access (comments, merge, changes) |
+   | `read_repository` / `write_repository` | No | The extension does not clone or modify code |
+   | `read_user` | No | The extension does not need to read your profile |
 
-7. Clique em **Generate token** e **copie o token na hora** — o GitLab mostra o valor uma única vez.
-8. Abra o OpenChamber → painel **GitLab MRs** → engrenagem **Settings** → cole em **Access token (read_api)**. O campo tem formato de senha e é salvo automaticamente.
-9. Preencha **GitLab host** com o endereço do seu GitLab, por exemplo `gitlab.wefor.com.br` (sem `https://` também funciona).
+7. Click **Generate token** and **copy it right away** — GitLab shows the value only once.
+8. Open the **GitLab MRs** panel in OpenChamber → gear icon **Settings** → paste it into **Access token (read_api)**. The field behaves like a password and saves automatically.
+9. Fill in **GitLab host** with your GitLab address, for example `gitlab.wefor.com.br` (`https://` is optional).
 
-### “Preciso de um token por projeto?”
+### “Do I need one token per project?”
 
-**Não.** Para ver MRs de **qualquer projeto** que seu usuário acessa, use um **personal access token (PAT)** com `read_api`, como acima. Ele funciona em todos os projetos do seu usuário, sem restringir a um projeto só.
+**No.** To see MRs from **any project** your user can access, use a **personal access token (PAT)** with `read_api`, as above. It works across all projects visible to your user, not just one project.
 
-- Se você quiser limitar de propósito a um único projeto ou a um grupo, existem **project access token** e **group access token** — mas eles só valem para aquele projeto/grupo.
-- Se sua conta não for administradora e a tela do GitLab não permitir criar um PAT com `read_api`, crie pelo próprio GitLab em **Preferences → Access Tokens**; a extensão não precisa de administrador.
-- Pode criar o token manualmente na interface do GitLab ou, se você usa o `glab`, por linha de comando:
+- If you intentionally want to limit access to one project or group, there are **project access tokens** and **group access tokens** — but they only work for that project/group.
+- If your account is not an administrator and the GitLab UI does not let you create a PAT with `read_api`, create it directly in **Preferences → Access Tokens**; the extension does not require administrator access.
+- You can create the token manually in the GitLab UI or, if you use `glab`, from the command line:
 
   ```sh
   glab token create openchamber-gitlab-mr \
@@ -85,193 +85,203 @@ Tudo é somente leitura no GitLab: a extensão consulta MRs abertos, mas **não 
     --description "OpenChamber GitLab MRs (read_api)"
   ```
 
-  > O comando imprime o token uma única vez no terminal. Não cole o valor em chats, logs ou arquivos compartilhados.
+  > The command prints the token once in your terminal. Never paste the value into chats, logs, or shared files.
 
-### Cuidados com o token
+### Taking care of the token
 
-- Como o token tem validade curta, **renove de vez em quando**: crie outro com `read_api`, atualize em **Settings → Access token** e revogue o antigo em **GitLab → Preferences → Access Tokens**.
-- **Nunca** use um token com `api`, `write_repository` ou permissões de administrador só para esta extensão.
-- O OpenChamber (versão 2.11.1) guarda settings marcados como secretos no arquivo `guest-auth.json` do seu perfil **sem criptografia em repouso**. A extensão **não exibe o token** no painel, nos logs nem nas respostas da API, e só o envia ao seu GitLab configurado — mas quem tiver acesso ao seu usuário do sistema ou a um backup/sincronização dessa pasta pode ler o arquivo. Por isso: use escopo mínimo, validade curta, não sincronize/backupeie a pasta `.config/openchamber` e rotacione o token se houver dúvida.
-- Para os detalhes técnicos da auditoria de segurança, veja [`docs/auditoria-seguranca.md`](docs/auditoria-seguranca.md).
+- Since the token has a short lifetime, **rotate it periodically**: create a new `read_api` token, update it under **Settings → Access token**, and revoke the old one in **GitLab → Preferences → Access Tokens**.
+- **Never** use a token with `api`, `write_repository`, or administrator permissions just for this extension.
+- OpenChamber 2.11.1 stores secret settings in your profile's `guest-auth.json` **without encryption at rest**. The extension **never exposes the token** in the panel, logs, or service responses, and only sends it to your configured GitLab — but anyone with access to your OS user or a backup/sync of that folder can read the file. So: use the minimum scope, a short expiration, avoid syncing/backing up `.config/openchamber`, and rotate the token if in doubt.
+- For the full technical security audit, see [`docs/auditoria-seguranca.md`](docs/auditoria-seguranca.md).
 
 ---
 
-## Instalação
+## Installation
 
-**Requisitos**
+**Requirements**
 
-- **OpenChamber 2.11.1 ou superior**
-- Um GitLab acessível por **HTTPS** (cloud `gitlab.com` ou instância própria, ex.: `gitlab.wefor.com.br`)
-- Acesso a um ou mais projetos Git cujo remote aponte para esse GitLab
-- O Git instalado (para a extensão identificar o remote do projeto)
+- **OpenChamber 2.11.1 or later**
+- A GitLab reachable over **HTTPS** (`gitlab.com` or self-hosted, e.g. `gitlab.wefor.com.br`)
+- Access to one or more Git projects whose remote points to that GitLab
+- Git installed (the extension reads the project's remote to find the GitLab project)
 
-**Passos**
+**Steps**
 
-1. No OpenChamber, abra **Settings → Extensions**.
-2. Em **Add extension (Folder, ZIP, or Git URL)**, adicione esta pasta do projeto **ou** a URL Git:
+1. In OpenChamber, open **Settings → Extensions**.
+2. Under **Add extension (Folder, ZIP, or Git URL)**, add this project folder **or** the Git URL:
 
    ```text
    https://gitlab.com/otagamo/openchamber-gitlab-mr.git
    ```
 
-3. Aprove as permissões pedidas no diálogo:
-   - **Run a local service** — necessário para falar com o GitLab e salvar settings pelo painel;
-   - **Send notifications** — para avisar de novos MRs;
-   - **Session metadata** (`sessions`) — para os botões **Session** e **Browse** saberem qual sessão abrir;
-   - **OpenCode read-only metadata** (`opencode`) — para descobrir projetos com sessões ativas/recentes. Só metadados (diretório e horário), nunca conversas.
-4. Vá em **Settings → Extensions → GitLab MRs**:
-   - **GitLab host**: ex. `gitlab.wefor.com.br`
-   - **Access token (read_api)**: cole o token com permissão mínima que você criou
-   - **Projects shown**: `Current project only`, `Projects with running sessions`, `Projects with recent sessions` (padrão) ou `All registered projects`
-   - **Recent session window**: `Last hour`, `Last 24 hours` (padrão), `Last 3 days` ou `Last 7 days`
-5. Para receber notificações, habilite a extensão também em **Settings → Notifications → GitLab MRs**.
-6. Clique no ícone **GitLab MRs** na barra lateral direita do OpenChamber. Pronto!
+3. Approve the permissions requested in the dialog:
+   - **Run a local service** — needed to talk to GitLab and save settings from the panel;
+   - **Send notifications** — for new-MR alerts;
+   - **Session metadata** (`sessions`) — lets **Session** and **Browse** know which session to open;
+   - **OpenCode read-only metadata** (`opencode`) — discovers projects with active/recent sessions. Metadata only (directory and timestamps), never conversations.
+4. Go to **Settings → Extensions → GitLab MRs**:
+   - **GitLab host**: e.g. `gitlab.wefor.com.br`
+   - **Access token (read_api)**: paste the minimum-permission token you created
+   - **Projects shown**: `Current project only`, `Projects with running sessions`, `Projects with recent sessions` (default), or `All registered projects`
+   - **Recent session window**: `Last hour`, `Last 24 hours` (default), `Last 3 days`, or `Last 7 days`
+5. To receive notifications, also enable the extension under **Settings → Notifications → GitLab MRs**.
+6. Click the **GitLab MRs** icon on OpenChamber's right sidebar. Done!
 
-> A interface da extensão (botões, painel, Work Status e settings) está em **inglês**, acompanhando o padrão do OpenChamber. Os rótulos aparecem como `Session`, `Browse`, `Ask agent`, `Attach`, `Copy link`, `Settings` e `Refresh`.
+> The extension interface (buttons, panel, Work Status, and settings) is in **English**, matching OpenChamber's convention. Labels appear as `Session`, `Browse`, `Ask agent`, `Attach`, `Copy link`, `Settings`, and `Refresh`.
 
 ---
 
-## Telas
+## Screenshots
 
 <p align="center">
-  <img src="docs/images/panel-overview.png" width="330" alt="Painel GitLab MRs com cards agrupados por projeto, botões Session, Browse, Ask agent, Attach e Copy link">
-  <img src="docs/images/settings-overview.png" width="330" alt="Tela de Settings dentro do painel da extensão com campos GitLab host, Access token e escopos de exibição e notificação">
+  <img src="docs/images/panel-overview.png" width="330" alt="GitLab MRs panel with cards grouped by project and Session, Browse, Ask agent, Attach, and Copy link buttons">
+  <img src="docs/images/settings-overview.png" width="330" alt="Settings screen inside the extension panel with GitLab host, Access token, display scope, and notification fields">
 </p>
 
 <p align="center">
-  <em>Esquerda: painel GitLab MRs com MRs abertos agrupados por projeto. Direita: tela de Settings dentro do próprio painel.</em>
+  <em>Left: GitLab MRs panel with open MRs grouped by project. Right: Settings screen inside the panel itself.</em>
 </p>
 
-### O que aparece em cada parte
+### Ask agent prompt
 
-- **Cabeçalho:** ícone `!`, nome **GitLab MRs**, contagem total de MRs abertos em uma pill azul; botões de engrenagem (**Settings**) e **Refresh**.
-- **Linha de escopo:** mostra quantos projetos foram verificados e qual filtro está ativo, por exemplo `6 projects · recent sessions`.
-- **Grupo por projeto:** nome completo do projeto, contagem de MRs e cards individuais.
-- **Card do MR:** `!iid`, branches `origem → destino`, tempo desde a atualização, título e autor.
-- **Ações do card:**
-  - **Session** — vai para a sessão ativa (ou mais recente) do projeto do MR;
-  - **Browse** — abre o MR no GitLab e mantém o painel da extensão ativo;
-  - **Ask agent** — envia para o chat um prompt de revisão com projeto, autor, URL, branches e instrução de análise;
-  - **Attach** — anexa o MR como chip no composer do chat;
-  - **Copy link** — copia a URL do MR para a área de transferência.
-  - Clicar no **card** (fora dos botões) também equivale a **Ask agent**.
+<p align="center">
+  <img src="docs/images/ask-agent-prompt.png" width="620" alt="Ask agent prompt in OpenChamber chat composer with project, author, MR URL, branches, and review instruction">
+</p>
 
----
+<p align="center">
+  <em>Clicking a card or <strong>Ask agent</strong> fills the chat composer with the MR context and a review instruction.</em>
+</p>
 
-## Tudo que a extensão faz
+### What appears where
 
-- **Painel lateral próprio** — ícone na barra do OpenChamber, cards agrupados por projeto, atualização automática a cada 10 segundos e botão **Refresh** manual.
-- **Work Status** — uma seção nativa do OpenChamber (até 15 linhas) com os MRs abertos no formato `!iid · projeto-curto`, resumo `N open · M projects` e link para abrir o MR.
-- **Escopo de exibição configurável** — escolha ver só o projeto atual, projetos com sessões em execução, projetos com sessões recentes (padrão: últimas 24 h) ou todos os projetos registrados. Projetos de um mesmo MR são deduplicados por projeto GitLab.
-- **Ações integradas ao OpenChamber** — **Session**, **Browse**, **Ask agent**, **Attach** e **Copy link** direto no card, sem precisar montar texto ou copiar branches na mão.
-- **Notificações de novos MRs** — um monitor em background verifica periodicamente os projetos selecionados e avisa quando um MR novo aparece. Configure em **Projects to watch** (`All registered projects`, `Projects with running sessions` ou `Off`) e **Check interval** (1, 2, 5 ou 10 minutos; padrão 2 min).
-  - A primeira leitura de cada projeto é silenciosa (serve de base): só MRs criados **depois** geram aviso.
-  - Notificações exigem habilitar **GitLab MRs** em **Settings → Notifications** do OpenChamber.
-- **Settings dentro do painel** — o botão de engrenagem abre um formulário no próprio painel (com botão **Back**), sem abrir outra janela nem navegador. As mudanças são salvas automaticamente.
-- **Erros amigáveis** — mensagens curtas explicam o que fazer quando falta token, o host está inválido, o projeto não é Git, o token expirou ou o GitLab está fora do ar; banners de erro/configuração têm o botão **Copy Text** para copiar a mensagem.
-- **Painel de Work Status em inglês** — os rótulos e mensagens seguem o idioma padrão do OpenChamber.
+- **Header:** `!` icon, **GitLab MRs** title, total open-MR count in a blue pill, and the **Settings** (gear) and **Refresh** buttons.
+- **Scope line:** how many projects were checked and which filter is active, e.g. `6 projects · recent sessions`.
+- **Project group:** full project path, MR count, and individual cards.
+- **MR card:** `!iid`, `source → target` branches, relative update time, title, and author.
+- **Card actions:**
+  - **Session** — switches to the project's active (or latest) session;
+  - **Browse** — opens the MR on GitLab and keeps the extension panel active;
+  - **Ask agent** — adds a review prompt to the chat with project, author, URL, branches, and an analysis instruction;
+  - **Attach** — attaches the MR as a chip in the composer;
+  - **Copy link** — copies the MR URL to the clipboard;
+  - Clicking the **card** (outside its buttons) also triggers **Ask agent**.
 
 ---
 
-## Settings explicadas
+## Everything the extension does
 
-| Campo | O que faz | Dica |
+- **Dedicated side panel** — OpenChamber rail icon, project-grouped cards, automatic refresh every 10 seconds, and a manual **Refresh** button.
+- **Work Status** — a native OpenChamber section (up to 15 rows) listing open MRs as `!iid · short-project`, with a `N open · M projects` summary and links to open each MR.
+- **Configurable display scope** — show just the current project, projects with running sessions, projects with recent sessions (default: last 24 h), or all registered projects. Projects are deduplicated per GitLab project.
+- **OpenChamber actions** — **Session**, **Browse**, **Ask agent**, **Attach**, and **Copy link** right on each card, with no manual copy/paste of branches or prompt text.
+- **New MR notifications** — a background monitor checks selected projects periodically and alerts you when a new MR appears. Configure **Projects to watch** (`All registered projects`, `Projects with running sessions`, or `Off`) and **Check interval** (1, 2, 5, or 10 minutes; default 2 min).
+  - The first read of each project is a silent baseline: only MRs created **after** that trigger a notification.
+  - Notifications require enabling **GitLab MRs** under **Settings → Notifications** in OpenChamber.
+- **Settings inside the panel** — the gear icon opens an inline settings screen (with a **Back** button), without opening another window or browser. Changes save automatically.
+- **Friendly errors** — short messages tell you what to do when the token is missing, the host is invalid, the project is not a Git project, the token expired, or GitLab is unreachable. Error/config banners include a **Copy Text** button to copy the message.
+- **English UI** — labels and messages follow OpenChamber's default language.
+
+---
+
+## Settings explained
+
+| Field | What it does | Tip |
 | --- | --- | --- |
-| **GitLab host** | Endereço do seu GitLab (ex.: `gitlab.wefor.com.br`) | Precisa ser HTTPS; sem porta, caminho ou credenciais |
-| **Access token (read_api)** | Token que a extensão usa para ler MRs | Sempre `read_api`; em branco mantém o token atual; após salvar aparece `Token saved` |
-| **Projects shown** | Quais projetos entram no painel e no Work Status | `Projects with recent sessions` é o padrão equilibrado; `All registered projects` varre todos os projetos registrados |
-| **Recent session window** | Janela de tempo para considerar uma sessão “recente” | Padrão `Last 24 hours`; útil para `Projects with recent sessions` |
-| **Projects to watch** | Quais projetos o monitor de notificações acompanha | `Off` desliga os avisos; `All registered projects` acompanha todos |
-| **Check interval** | Frequência da verificação em background | 2 minutos é o padrão; intervalos maiores gastam menos recursos |
+| **GitLab host** | Your GitLab address (e.g. `gitlab.wefor.com.br`) | Must be HTTPS; no port, path, or credentials |
+| **Access token (read_api)** | Token the extension uses to read MRs | Always `read_api`; blank keeps the current token; `Token saved` appears after saving |
+| **Projects shown** | Which projects appear in the panel and Work Status | `Projects with recent sessions` is a balanced default; `All registered projects` scans every registered project |
+| **Recent session window** | How far back a session counts as “recent” | Default `Last 24 hours`; used by `Projects with recent sessions` |
+| **Projects to watch** | Which projects the notification monitor watches | `Off` turns alerts off; `All registered projects` watches everything |
+| **Check interval** | How often background checks run | 2 minutes is the default; longer intervals use fewer resources |
 
 ---
 
-## Segurança e privacidade (em linguagem simples)
+## Security and privacy (in plain language)
 
-- **Token com permissão mínima:** só `read_api`; nunca use `api` ou `write_repository` para esta extensão.
-- **Somente leitura no GitLab:** a extensão só faz `GET` de merge requests abertos; não faz merge, comentário, label, push nem altera nada.
-- **O token não aparece no painel:** ele é lido apenas pelo serviço local da extensão e enviado ao GitLab configurado no header `PRIVATE-TOKEN`; não vai para logs, respostas do painel, Work Status nem `watch-state.json`.
-- **Comunicação local:** o serviço escuta apenas em `127.0.0.1` e exige o token de acesso emitido pelo OpenChamber; chamadas externas exigem HTTPS e não seguem redirecionamentos com credenciais.
-- **Dados que a extensão lê do OpenCode:** apenas metadados de projetos/sessões (diretório e horário); nunca conteúdo de mensagens.
-- **Atenção ao arquivo do host:** o OpenChamber 2.11.1 grava settings secretos em `guest-auth.json` em **plaintext**. A extensão não controla esse arquivo; proteja seu perfil do sistema, evite sincronizar/backupear `.config/openchamber` e use validade curta no token.
-- **Relatório completo:** [`docs/auditoria-seguranca.md`](docs/auditoria-seguranca.md).
-
----
-
-## Perguntas frequentes
-
-**A extensão altera meus merge requests?**
-Não. Ela só lê MRs abertos via `GET` na API v4 do GitLab. As ações são locais no OpenChamber: abrir link no navegador, trocar de sessão, montar prompt, anexar chip e copiar link.
-
-**Vou gastar muito?**
-Não há custo por requisição fora o próprio GitLab. O painel tem cache e faz polling a cada 10 s; o monitor de notificações consulta conforme o **Check interval**.
-
-**Por que não aparecem MRs de outro GitLab?**
-Hoje a extensão usa **um GitLab configurado por vez** (um `host` e um `token`). O remote Git do projeto precisa apontar para o mesmo host configurado; em escopos multi, projetos de outros hosts são ignorados. Se você trabalha com dois GitLabs, troque o host e o token em Settings conforme o caso.
-
-**Quantos MRs aparecem?**
-No painel são listados até 15 MRs abertos por projeto, agrupados; o Work Status mostra até 15 linhas (limite nativo de 16). Em escopos multi são consultados no máximo 50 projetos e as 500 sessões mais recentes.
-
-**Uso `glab`? Preciso dele?**
-Não. A extensão chama diretamente a API HTTPS do GitLab com o token que você configurou. O `glab` é só uma opção para criar o token por linha de comando.
-
-**Meu token expirou ou apareceu erro de permissão. O que faço?**
-Crie outro PAT com **somente `read_api`**, atualize em **Settings → Access token** e revogue o antigo no GitLab. Mensagens como `401`, `403` ou `Configuration needed` indicam token ausente/inválido, escopo insuficiente ou host divergente.
-
-**A interface está em inglês. Por quê?**
-A extensão acompanha o padrão do OpenChamber e usa rótulos em inglês (`Session`, `Browse`, `Ask agent`, `Attach`, `Copy link`, `Settings`, `Refresh`) para consistência com o restante do app.
-
-**Onde ficam minhas configurações?**
-Nas settings do OpenChamber em **Settings → Extensions → GitLab MRs**, persistidas pelo host do OpenChamber. O estado de notificações (`lastIid` por projeto) fica em `guest-data/gitlab-mr/watch-state.json`, sem tokens nem conteúdo de MRs.
-
-**Por que o serviço consome memória mesmo com o painel fechado?**
-Porque ele mantém o monitor de notificações ativo (`keepRunning`). Para economizar memória, desligue **Projects to watch** (`Off`) ou desabilite a extensão quando não estiver usando; veja [`docs/uso-de-memoria.md`](docs/uso-de-memoria.md).
+- **Minimum-permission token:** only `read_api`; never use `api` or `write_repository` for this extension.
+- **Read-only on GitLab:** the extension only sends `GET` requests for open merge requests; it never merges, comments, labels, pushes, or modifies anything.
+- **The token never appears in the panel:** only the extension's local service reads it and sends it to the configured GitLab in the `PRIVATE-TOKEN` header; it never appears in logs, panel responses, Work Status, or `watch-state.json`.
+- **Local communication:** the service listens on `127.0.0.1` only and requires the access token issued by OpenChamber; external calls require HTTPS and do not follow redirects with credentials.
+- **What the extension reads from OpenCode:** project/session metadata only (directory and timestamps); never message content.
+- **Host file caveat:** OpenChamber 2.11.1 stores secret settings in `guest-auth.json` in **plaintext**. The extension does not control that file; protect your OS profile, avoid syncing/backing up `.config/openchamber`, and use a short-lived token.
+- **Full report:** [`docs/auditoria-seguranca.md`](docs/auditoria-seguranca.md).
 
 ---
 
-## Limites atuais (com transparência)
+## FAQ
 
-- Um **host GitLab por vez** (sem seleção de token por host).
-- Apenas **MRs abertos** (`state=opened`); MRs fechados/mergeados e filtros por branch não aparecem.
-- A seção do Work Status usa o limite nativo de **16 linhas**; o painel lateral mostra todos os grupos, com até 15 MRs por projeto.
-- Leitura multi projeto: limite de **50 projetos** por ciclo e as **500 sessões mais recentes**; falhas parciais aparecem como avisos e, sem OpenCode disponível, a extensão usa o projeto atual/diretórios já vistos.
-- Um `token` cobre apenas um host; para trocar de GitLab, atualize **GitLab host** e **Access token** nas settings.
-- O OpenChamber 2.11.1 grava o setting secreto em plaintext no `guest-auth.json`; a extensão não tem como criptografar o armazenamento do host (ver auditoria).
+**Does the extension change my merge requests?**
+No. It only reads open MRs via `GET` on the GitLab v4 API. Actions happen locally in OpenChamber: opening a link in the browser, switching sessions, building a prompt, attaching a chip, and copying a link.
+
+**Will this be expensive?**
+There is no per-request cost beyond your GitLab itself. The panel is cached and polls every 10 s; the notification monitor checks according to **Check interval**.
+
+**Why don't MRs from another GitLab show up?**
+Currently the extension uses **one GitLab host at a time** (one `host` and one `token`). The project's Git remote must match the configured host; in multi-project scopes, projects from other hosts are ignored. If you work with two GitLabs, switch host and token in Settings as needed.
+
+**How many MRs are shown?**
+The panel lists up to 15 open MRs per project, grouped by project; Work Status shows up to 15 rows (native 16-row limit). Multi-project scopes check at most 50 projects and the 500 most recent sessions.
+
+**Do I need `glab`?**
+No. The extension calls GitLab's HTTPS API directly with the token you configured. `glab` is just an option for creating the token from the command line.
+
+**My token expired or I see a permission error. What now?**
+Create a new PAT with **only `read_api`**, update it under **Settings → Access token**, and revoke the old one in GitLab. Messages like `401`, `403`, or `Configuration needed` mean a missing/invalid token, insufficient scope, or a host mismatch.
+
+**Why is the interface in English?**
+The extension follows OpenChamber's convention and uses English labels (`Session`, `Browse`, `Ask agent`, `Attach`, `Copy link`, `Settings`, `Refresh`) for consistency with the rest of the app.
+
+**Where are my settings stored?**
+Under OpenChamber's **Settings → Extensions → GitLab MRs**, persisted by the OpenChamber host. The notification state (`lastIid` per project) lives in `guest-data/gitlab-mr/watch-state.json`, with no tokens or MR content.
+
+**Why does the service use memory while the panel is closed?**
+Because it keeps the notification monitor running (`keepRunning`). To save memory, set **Projects to watch** to `Off` or disable the extension when not in use; see [`docs/uso-de-memoria.md`](docs/uso-de-memoria.md).
 
 ---
 
-## Para desenvolvedores
+## Current limitations (in full transparency)
 
-Quer entender ou contribuir com o código? A documentação técnica está em [`docs/proposta-extensao.md`](docs/proposta-extensao.md).
+- **One GitLab host at a time** (no per-host token selection).
+- **Open MRs only** (`state=opened`); closed/merged MRs and branch filters are not shown.
+- The Work Status section uses the native **16-row limit**; the side panel shows all groups, with up to 15 MRs per project.
+- Multi-project reads are capped at **50 projects** per cycle and the **500 most recent sessions**; partial failures show as warnings, and without OpenCode available the extension falls back to the current project/previously seen directories.
+- One `token` covers one host; to switch GitLab, update **GitLab host** and **Access token** in settings.
+- OpenChamber 2.11.1 stores the secret setting in plaintext in `guest-auth.json`; the extension cannot encrypt the host's storage (see the audit).
 
-**Estrutura**
+---
+
+## For developers
+
+Want to understand or contribute to the code? Technical documentation is in [`docs/proposta-extensao.md`](docs/proposta-extensao.md).
+
+**Structure**
 
 ```text
-service/            serviço local (Node HTTP em 127.0.0.1)
-  git-remote.ts     resolve o remote Git do diretório
-  gitlab.ts         cliente da API v4 do GitLab (somente GET)
-  opencode.ts       cliente read-only de metadados do OpenCode
-  notifications.ts  estado e construção das notificações
-  status-view.ts    linhas do Work Status
-  app.ts            rotas /health, /status, /mrs, /settings, /check
-  main.ts           entrada do serviço
-  main.js           bundle gerado
-panel/              painel da rail (iframe da extensão)
-  main.ts           UI do painel e settings inline
-  settings-schema.ts schema espelho das settings do manifest
-  session-target.ts seleção da sessão do projeto do MR
-  index.html        estilos com tokens --oc-*
-  main.js           bundle gerado
-docs/               proposta, auditoria de segurança, uso de memória e imagens
+service/            local service (Node HTTP on 127.0.0.1)
+  git-remote.ts     resolves the directory's Git remote
+  gitlab.ts         GitLab v4 API client (GET only)
+  opencode.ts       read-only OpenCode metadata client
+  notifications.ts  notification state and message builder
+  status-view.ts    Work Status rows
+  app.ts            /health, /status, /mrs, /settings, /check routes
+  main.ts           service entry point
+  main.js           generated bundle
+panel/              rail panel (extension iframe)
+  main.ts           panel UI and inline settings
+  settings-schema.ts mirror schema of manifest settings
+  session-target.ts picks the session for an MR's project
+  index.html        styles using --oc-* tokens
+  main.js           generated bundle
+docs/               proposal, security audit, memory usage, images
 ```
 
-**Comandos**
+**Commands**
 
 ```sh
 npm install
-npm run check     # typecheck + build + testes (56 testes)
-npm run test      # testes unitários e HTTP com servidor real em loopback
-npm run build     # gera service/main.js e panel/main.js
+npm run check     # typecheck + build + tests (56 tests)
+npm run test      # unit and HTTP tests with a real loopback server
+npm run build     # generates service/main.js and panel/main.js
 ```
 
-Após mudar `service/` ou `panel/`, rode `npm run build`. Mudanças no manifest (`package.json`) pedem desabilitar/habilitar a extensão em **Settings → Extensions** ou recarregar o painel para mudanças só de UI. O serviço é um processo de longa duração: após alterar `service/`, desabilite/habilite a extensão ou reinicie o OpenChamber.
+After changing `service/` or `panel/`, run `npm run build`. Manifest changes (`package.json`) require disabling/enabling the extension under **Settings → Extensions**, or reloading the panel for UI-only changes. The service is a long-running process: after changing `service/`, disable/enable the extension or restart OpenChamber.
