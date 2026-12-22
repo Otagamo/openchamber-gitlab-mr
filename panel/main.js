@@ -3114,18 +3114,28 @@ ${GUEST_UI_LOOK_CSS}`;
   function actionError(error) {
     return error instanceof HostRequestError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error);
   }
+  function runAction(onClick, okMessage) {
+    void (async () => {
+      try {
+        await onClick();
+        toast("success", okMessage);
+      } catch (error) {
+        toast("error", `Action failed: ${actionError(error)}`);
+      }
+    })();
+  }
   function wireAction(button2, onClick, okMessage) {
     button2.addEventListener("click", (event) => {
       event.stopPropagation();
-      void (async () => {
-        try {
-          await onClick();
-          toast("success", okMessage);
-        } catch (error) {
-          toast("error", `Action failed: ${actionError(error)}`);
-        }
-      })();
+      runAction(onClick, okMessage);
     });
+  }
+  async function browseMergeRequest(url) {
+    await host.openUrl(url);
+    try {
+      await host.openSurface("plugin:gitlab-mr");
+    } catch {
+    }
   }
   function actionButton(label, onClick, okMessage, primary2 = false) {
     const button2 = el2("button", primary2 ? "act-btn primary" : "act-btn", label);
@@ -3349,16 +3359,18 @@ ${GUEST_UI_LOOK_CSS}`;
   function buildCard(mr, project, session = null) {
     const card = div("mr-card");
     card.dataset.draft = mr.draft ? "true" : "false";
+    const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}
+${mr.web_url}
+Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
+    const askAgent = () => host.compose({ text: reviewPrompt, mode: "append" });
     const openButton = el2("button", "mr-open");
     openButton.type = "button";
-    openButton.title = "Browse in GitLab";
+    openButton.title = "Ask agent about this merge request";
     openButton.setAttribute(
       "aria-label",
-      `Browse merge request !${mr.iid} in GitLab: ${mr.title}`
+      `Ask agent about merge request !${mr.iid}: ${mr.title}`
     );
-    openButton.addEventListener("click", () => {
-      void host.openUrl(mr.web_url);
-    });
+    wireAction(openButton, askAgent, "Prompt added to chat");
     const top = div("mr-top");
     top.append(el2("span", "state-dot"), el2("span", "iid", `!${mr.iid}`));
     if (mr.draft) top.append(el2("span", "draft-badge", "Draft"));
@@ -3397,23 +3409,15 @@ ${GUEST_UI_LOOK_CSS}`;
       metaButton(
         "Browse",
         BROWSE_ICON,
-        () => host.openUrl(mr.web_url),
+        () => browseMergeRequest(mr.web_url),
         "Opened in GitLab",
         "Browse merge request in GitLab"
       )
     );
     meta.append(avatar, el2("span", "author", authorLabel), metaActions);
     const actions = div("mr-actions");
-    const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}
-${mr.web_url}
-Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     actions.append(
-      actionButton(
-        "Ask agent",
-        () => host.compose({ text: reviewPrompt, mode: "append" }),
-        "Prompt added to chat",
-        true
-      ),
+      actionButton("Ask agent", askAgent, "Prompt added to chat", true),
       actionButton(
         "Attach",
         () => host.attach({
@@ -3435,6 +3439,11 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
       )
     );
     card.append(openButton, meta, actions);
+    card.addEventListener("click", (event) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest("button")) return;
+      runAction(askAgent, "Prompt added to chat");
+    });
     return card;
   }
   async function resolveSessionTargets(groups) {

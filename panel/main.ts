@@ -246,6 +246,20 @@ function actionError(error: unknown): string {
       : String(error);
 }
 
+function runAction(
+  onClick: () => Promise<void>,
+  okMessage: string,
+): void {
+  void (async () => {
+    try {
+      await onClick();
+      toast("success", okMessage);
+    } catch (error) {
+      toast("error", `Action failed: ${actionError(error)}`);
+    }
+  })();
+}
+
 function wireAction(
   button: HTMLButtonElement,
   onClick: () => Promise<void>,
@@ -253,15 +267,17 @@ function wireAction(
 ): void {
   button.addEventListener("click", (event) => {
     event.stopPropagation();
-    void (async () => {
-      try {
-        await onClick();
-        toast("success", okMessage);
-      } catch (error) {
-        toast("error", `Action failed: ${actionError(error)}`);
-      }
-    })();
+    runAction(onClick, okMessage);
   });
+}
+
+async function browseMergeRequest(url: string): Promise<void> {
+  await host.openUrl(url);
+  try {
+    await host.openSurface("plugin:gitlab-mr");
+  } catch {
+    // The host may reject reopening the panel on some surfaces.
+  }
 }
 
 function actionButton(
@@ -529,17 +545,18 @@ function buildCard(
 ): HTMLElement {
   const card = div("mr-card");
   card.dataset.draft = mr.draft ? "true" : "false";
+  const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}\n${mr.web_url}\nBranches: ${mr.source_branch} → ${mr.target_branch}`;
+  const askAgent = () =>
+    host.compose({ text: reviewPrompt, mode: "append" });
 
   const openButton = el("button", "mr-open");
   openButton.type = "button";
-  openButton.title = "Browse in GitLab";
+  openButton.title = "Ask agent about this merge request";
   openButton.setAttribute(
     "aria-label",
-    `Browse merge request !${mr.iid} in GitLab: ${mr.title}`,
+    `Ask agent about merge request !${mr.iid}: ${mr.title}`,
   );
-  openButton.addEventListener("click", () => {
-    void host.openUrl(mr.web_url);
-  });
+  wireAction(openButton, askAgent, "Prompt added to chat");
 
   const top = div("mr-top");
   top.append(el("span", "state-dot"), el("span", "iid", `!${mr.iid}`));
@@ -584,7 +601,7 @@ function buildCard(
     metaButton(
       "Browse",
       BROWSE_ICON,
-      () => host.openUrl(mr.web_url),
+      () => browseMergeRequest(mr.web_url),
       "Opened in GitLab",
       "Browse merge request in GitLab",
     ),
@@ -592,14 +609,8 @@ function buildCard(
   meta.append(avatar, el("span", "author", authorLabel), metaActions);
 
   const actions = div("mr-actions");
-  const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}\n${mr.web_url}\nBranches: ${mr.source_branch} → ${mr.target_branch}`;
   actions.append(
-    actionButton(
-      "Ask agent",
-      () => host.compose({ text: reviewPrompt, mode: "append" }),
-      "Prompt added to chat",
-      true,
-    ),
+    actionButton("Ask agent", askAgent, "Prompt added to chat", true),
     actionButton(
       "Attach",
       () =>
@@ -623,6 +634,11 @@ function buildCard(
   );
 
   card.append(openButton, meta, actions);
+  card.addEventListener("click", (event) => {
+    const target = event.target;
+    if (target instanceof Element && target.closest("button")) return;
+    runAction(askAgent, "Prompt added to chat");
+  });
   return card;
 }
 
