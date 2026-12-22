@@ -88,10 +88,15 @@ test('extractActiveSessionIds handles map and list payloads', () => {
 });
 
 test('readOpenCodeProjectDirectories calls /api/project with the service bearer', async () => {
-  const calls: Array<{ url: string; auth: string | null; accept: string | null }> = [];
+  const calls: Array<{ url: string; auth: string | null; accept: string | null; redirect: RequestRedirect | undefined }> = [];
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
-    calls.push({ url: String(input), auth: headers.get('authorization'), accept: headers.get('accept') });
+    calls.push({
+      url: String(input),
+      auth: headers.get('authorization'),
+      accept: headers.get('accept'),
+      redirect: init?.redirect,
+    });
     return new Response(JSON.stringify([{ id: 'p', canonical: '/repo/a' }, { id: 'q', canonical: '/repo/b' }]), {
       status: 200,
     });
@@ -102,6 +107,7 @@ test('readOpenCodeProjectDirectories calls /api/project with the service bearer'
   assert.equal(lastPath(calls[0]!.url), '/api/project');
   assert.equal(calls[0]?.auth, 'Bearer svc-token');
   assert.equal(calls[0]?.accept, 'application/json');
+  assert.equal(calls[0]?.redirect, 'error');
 });
 
 test('readOpenCodeRecentDirectories filters by window, ignores archived sessions and sorts newest first', async () => {

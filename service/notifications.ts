@@ -100,7 +100,7 @@ export function createFileWatchStateStore(filePath: string): WatchStateStore {
       }
     },
     async save(state) {
-      await mkdir(dirname(filePath), { recursive: true });
+      await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
       const tmp = `${filePath}.${process.pid}.tmp`;
       await writeFile(tmp, `${JSON.stringify(state)}\n`, { encoding: 'utf8', mode: 0o600 });
       await rename(tmp, filePath);

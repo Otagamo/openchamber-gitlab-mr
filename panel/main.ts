@@ -12,6 +12,7 @@ import {
 } from "./session-target.ts";
 import {
   SETTINGS_SECTIONS,
+  publicSettingsSnapshot,
   settingValue,
   type SettingsFieldDef,
 } from "./settings-schema.ts";
@@ -378,7 +379,7 @@ async function saveSetting(
       );
     }
     if (result.settings && typeof result.settings === "object") {
-      settingsSnapshot = { ...result.settings };
+      settingsSnapshot = publicSettingsSnapshot(result.settings);
     } else if (secret) {
       delete settingsSnapshot[id];
     } else {
@@ -506,7 +507,7 @@ async function refreshSettingsSnapshot(): Promise<void> {
     };
     if (!data.ok) return;
     if (data.settings && typeof data.settings === "object") {
-      settingsSnapshot = { ...data.settings };
+      settingsSnapshot = publicSettingsSnapshot(data.settings);
     }
     tokenConfigured = Boolean(data.tokenConfigured);
     if (settingsOpen && !settingsRoot.contains(document.activeElement)) {
@@ -961,12 +962,12 @@ async function load(): Promise<void> {
 host.onReady((ctx) => {
   applyHostReady(ctx, document.documentElement);
   if (typeof ctx.locale === "string" && ctx.locale) locale = ctx.locale;
-  settingsSnapshot = { ...(ctx.settings ?? {}) };
+  settingsSnapshot = publicSettingsSnapshot(ctx.settings);
   if (!mounted) {
     mounted = true;
     buildUi();
     host.onSettings((next) => {
-      settingsSnapshot = { ...(next ?? {}) };
+      settingsSnapshot = publicSettingsSnapshot(next);
       if (settingsOpen && !settingsRoot.contains(document.activeElement)) {
         setSettingsStatus("");
         settingsStatus = null;

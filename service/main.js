@@ -213,6 +213,7 @@ var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
 
 // service/app.ts
+import { timingSafeEqual } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join as join2 } from "node:path";
 
@@ -224,7 +225,9 @@ function safeWebUrl(value) {
   if (typeof value !== "string") return "";
   try {
     const url = new URL(value.trim());
-    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : "";
+    if (url.protocol !== "https:" && url.protocol !== "http:") return "";
+    if (url.username || url.password) return "";
+    return url.toString();
   } catch {
     return "";
   }
@@ -272,6 +275,7 @@ async function listMergeRequests(input) {
         "PRIVATE-TOKEN": token2,
         Accept: "application/json"
       },
+      redirect: "error",
       signal: AbortSignal.timeout(timeoutMs)
     });
   } catch (error) {
@@ -765,6 +769,7 @@ async function openCodeJson(route, env, fetchImpl) {
       Authorization: `Bearer ${token2}`,
       Accept: "application/json"
     },
+    redirect: "error",
     signal: AbortSignal.timeout(8e3)
   });
   if (!response.ok) {
@@ -906,7 +911,7 @@ function createFileWatchStateStore(filePath) {
       }
     },
     async save(state) {
-      await mkdir(dirname(filePath), { recursive: true });
+      await mkdir(dirname(filePath), { recursive: true, mode: 448 });
       const tmp = `${filePath}.${process.pid}.tmp`;
       await writeFile(tmp, `${JSON.stringify(state)}
 `, { encoding: "utf8", mode: 384 });
@@ -976,6 +981,29 @@ var PUBLIC_SETTING_IDS = [
   "notify-interval"
 ];
 var ALLOWED_SETTING_IDS = [...PUBLIC_SETTING_IDS, "token"];
+var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+function bearerMatches(authorization, expected) {
+  if (!authorization || !expected || !authorization.startsWith("Bearer ")) return false;
+  const provided = Buffer.from(authorization.slice("Bearer ".length), "utf8");
+  const target = Buffer.from(expected, "utf8");
+  return provided.length === target.length && timingSafeEqual(provided, target);
+}
+function safeSettingSaveError(error) {
+  const message = error instanceof Error ? error.message : "";
+  if (message === "Host settings endpoint is unavailable.") return message;
+  if (/^Host answered HTTP \d{3}\.$/.test(message)) return message;
+  return "Could not save the setting.";
+}
+function errorTag(error) {
+  if (error instanceof Error) {
+    const code = error.code;
+    if (typeof code === "string" || typeof code === "number") {
+      return `${error.name}:${String(code).slice(0, 24)}`.slice(0, 64);
+    }
+    return (error.name || "Error").slice(0, 64);
+  }
+  return typeof error;
+}
 function normalizePanelOrigin(value) {
   if (typeof value !== "string") return null;
   const raw = value.trim();
@@ -987,6 +1015,7 @@ function normalizePanelOrigin(value) {
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.protocol === "http:" && !LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) return null;
   if (url.username || url.password) return null;
   if (url.pathname !== "/" || url.search || url.hash) return null;
   return url.origin;
@@ -994,6 +1023,7 @@ function normalizePanelOrigin(value) {
 function publicSettings(raw) {
   const out = {};
   for (const id of PUBLIC_SETTING_IDS) {
+    if (!Object.hasOwn(raw, id)) continue;
     const value = raw[id];
     if (typeof value === "string" && value) out[id] = value;
   }
@@ -1035,6 +1065,7 @@ function json(res, status, body) {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
     "content-length": Buffer.byteLength(payload)
   });
   res.end(payload);
@@ -1071,7 +1102,7 @@ function createStatusService(options) {
     try {
       return scope === "running" ? await readOpenCodeActiveDirectories(env, fetchImpl) : await readOpenCodeProjectDirectories(env, fetchImpl);
     } catch (error) {
-      logger(`gitlab-mr watch: ${error instanceof Error ? error.message : String(error)}`);
+      logger(`gitlab-mr watch: ${errorTag(error)}`);
       return [...observedDirectories];
     }
   };
@@ -1097,17 +1128,11 @@ function createStatusService(options) {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(patch),
+      redirect: "error",
       signal: AbortSignal.timeout(8e3)
     });
     if (!response.ok) {
-      let detail = "";
-      try {
-        const body2 = await response.json();
-        if (typeof body2.error === "string") detail = body2.error;
-        else if (typeof body2.message === "string") detail = body2.message;
-      } catch {
-      }
-      throw new Error(detail || `Host answered HTTP ${response.status}.`);
+      throw new Error(`Host answered HTTP ${response.status}.`);
     }
     const body = await response.json().catch(() => null);
     return body ?? {};
@@ -1526,7 +1551,7 @@ function createStatusService(options) {
         await checkWatch();
       }
     } catch (error) {
-      logger(`gitlab-mr watch heartbeat: ${error instanceof Error ? error.message : String(error)}`);
+      logger(`gitlab-mr watch heartbeat: ${errorTag(error)}`);
     } finally {
       scheduleHeartbeat();
     }
@@ -1551,7 +1576,7 @@ function createStatusService(options) {
     return directory || null;
   };
   const route = async (req, res) => {
-    if (req.headers.authorization !== `Bearer ${options.token}`) {
+    if (!bearerMatches(req.headers.authorization, options.token)) {
       json(res, 401, { error: "unauthorized" });
       return;
     }
@@ -1621,10 +1646,7 @@ function createStatusService(options) {
             ...Array.isArray(result.secretsSet) ? { secretsSet: result.secretsSet.filter((item) => typeof item === "string") } : {}
           });
         } catch (error) {
-          json(res, 502, {
-            ok: false,
-            message: error instanceof Error ? error.message : "Could not save the setting."
-          });
+          json(res, 502, { ok: false, message: safeSettingSaveError(error) });
         }
         return;
       }
@@ -1668,8 +1690,7 @@ function createStatusService(options) {
   };
   const handle = (req, res) => {
     void route(req, res).catch((error) => {
-      const message = error instanceof Error ? error.message : String(error);
-      logger(`gitlab-mr service error: ${message}`);
+      logger(`gitlab-mr service error: ${errorTag(error)}`);
       if (!res.headersSent) {
         json(res, 500, { error: "internal" });
       } else {
@@ -1704,7 +1725,7 @@ var service = createStatusService({
 });
 var server = createServer(service.handle);
 server.on("error", (error) => {
-  console.error(`gitlab-mr service failed: ${error.message}`);
+  console.error(`gitlab-mr service failed: ${error.name}`);
   process.exit(1);
 });
 server.listen(port, "127.0.0.1", () => {

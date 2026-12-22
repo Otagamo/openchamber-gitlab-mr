@@ -23,7 +23,7 @@ const service = createStatusService({
 const server = createServer(service.handle);
 
 server.on('error', (error) => {
-  console.error(`gitlab-mr service failed: ${error.message}`);
+  console.error(`gitlab-mr service failed: ${error.name}`);
   process.exit(1);
 });
 

@@ -234,6 +234,7 @@ async function openCodeJson(
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
     },
+    redirect: "error",
     signal: AbortSignal.timeout(8_000),
   });
   if (!response.ok) {

@@ -36,6 +36,13 @@ test('listMergeRequests calls the project endpoint with encoded path and headers
             description: 'ignored big field',
           },
           {
+            iid: 4,
+            title: 'cred url',
+            web_url: 'https://user:pass@gitlab.wefor.com.br/desenvolvimento/app/-/merge_requests/4',
+            source_branch: 'x',
+            target_branch: 'main',
+          },
+          {
             iid: 9,
             title: 'Other',
             web_url: 'https://gitlab.wefor.com.br/desenvolvimento/app/-/merge_requests/9',
@@ -84,6 +91,7 @@ test('listMergeRequests calls the project endpoint with encoded path and headers
   assert.equal(url.searchParams.get('per_page'), '15');
   const headers = capture.init?.headers as Record<string, string>;
   assert.equal(headers['PRIVATE-TOKEN'], token);
+  assert.equal(capture.init?.redirect, 'error');
   assert.ok(capture.init?.signal instanceof AbortSignal);
 });
 

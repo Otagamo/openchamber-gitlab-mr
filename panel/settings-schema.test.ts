@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SETTINGS_DEFAULTS, SETTINGS_SECTIONS, settingValue } from './settings-schema.ts';
+import { SETTINGS_DEFAULTS, SETTINGS_SECTIONS, publicSettingsSnapshot, settingValue } from './settings-schema.ts';
 
 test('settings schema mirrors the manifest ids, defaults and select options', () => {
   const ids = SETTINGS_SECTIONS.flatMap((section) => section.fields.map((field) => field.id));
@@ -36,4 +36,17 @@ test('settingValue uses snapshot values over defaults', () => {
   const field = SETTINGS_SECTIONS[1]!.fields[0]!;
   assert.equal(settingValue({}, field), 'recent');
   assert.equal(settingValue({ 'display-scope': 'all' }, field), 'all');
+});
+
+test('publicSettingsSnapshot removes secret fields and ignores inherited values', () => {
+  const proto = { host: 'inherited.example' };
+  const source = Object.create(proto) as Record<string, string>;
+  source['display-scope'] = 'all';
+  source.token = 'pat-secret';
+  source.extra = 'ignored';
+  const snapshot = publicSettingsSnapshot(source);
+  assert.deepEqual(snapshot, { 'display-scope': 'all' });
+  assert.ok(!('token' in snapshot));
+  assert.deepEqual(publicSettingsSnapshot(null), {});
+  assert.deepEqual(publicSettingsSnapshot('token'), {});
 });

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -128,6 +129,32 @@ const PUBLIC_SETTING_IDS = [
   'notify-interval',
 ] as const;
 const ALLOWED_SETTING_IDS = [...PUBLIC_SETTING_IDS, 'token'] as const;
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+function bearerMatches(authorization: string | undefined, expected: string): boolean {
+  if (!authorization || !expected || !authorization.startsWith('Bearer ')) return false;
+  const provided = Buffer.from(authorization.slice('Bearer '.length), 'utf8');
+  const target = Buffer.from(expected, 'utf8');
+  return provided.length === target.length && timingSafeEqual(provided, target);
+}
+
+function safeSettingSaveError(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  if (message === 'Host settings endpoint is unavailable.') return message;
+  if (/^Host answered HTTP \d{3}\.$/.test(message)) return message;
+  return 'Could not save the setting.';
+}
+
+function errorTag(error: unknown): string {
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' || typeof code === 'number') {
+      return `${error.name}:${String(code).slice(0, 24)}`.slice(0, 64);
+    }
+    return (error.name || 'Error').slice(0, 64);
+  }
+  return typeof error;
+}
 
 function normalizePanelOrigin(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -140,6 +167,7 @@ function normalizePanelOrigin(value: unknown): string | null {
     return null;
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.protocol === 'http:' && !LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) return null;
   if (url.username || url.password) return null;
   if (url.pathname !== '/' || url.search || url.hash) return null;
   return url.origin;
@@ -148,6 +176,7 @@ function normalizePanelOrigin(value: unknown): string | null {
 function publicSettings(raw: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const id of PUBLIC_SETTING_IDS) {
+    if (!Object.hasOwn(raw, id)) continue;
     const value = raw[id];
     if (typeof value === 'string' && value) out[id] = value;
   }
@@ -197,6 +226,7 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
     'content-length': Buffer.byteLength(payload),
   });
   res.end(payload);
@@ -241,7 +271,7 @@ export function createStatusService(options: StatusServiceOptions) {
         ? await readOpenCodeActiveDirectories(env, fetchImpl)
         : await readOpenCodeProjectDirectories(env, fetchImpl);
     } catch (error) {
-      logger(`gitlab-mr watch: ${error instanceof Error ? error.message : String(error)}`);
+      logger(`gitlab-mr watch: ${errorTag(error)}`);
       return [...observedDirectories];
     }
   };
@@ -279,18 +309,11 @@ export function createStatusService(options: StatusServiceOptions) {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(patch),
+      redirect: 'error',
       signal: AbortSignal.timeout(8_000),
     });
     if (!response.ok) {
-      let detail = '';
-      try {
-        const body = (await response.json()) as { error?: unknown; message?: unknown };
-        if (typeof body.error === 'string') detail = body.error;
-        else if (typeof body.message === 'string') detail = body.message;
-      } catch {
-        // Keep the status as the failure detail.
-      }
-      throw new Error(detail || `Host answered HTTP ${response.status}.`);
+      throw new Error(`Host answered HTTP ${response.status}.`);
     }
     const body = (await response.json().catch(() => null)) as
       | { settings?: Record<string, unknown>; secretsSet?: unknown }
@@ -775,7 +798,7 @@ export function createStatusService(options: StatusServiceOptions) {
         await checkWatch();
       }
     } catch (error) {
-      logger(`gitlab-mr watch heartbeat: ${error instanceof Error ? error.message : String(error)}`);
+      logger(`gitlab-mr watch heartbeat: ${errorTag(error)}`);
     } finally {
       scheduleHeartbeat();
     }
@@ -806,7 +829,7 @@ export function createStatusService(options: StatusServiceOptions) {
   };
 
   const route = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (req.headers.authorization !== `Bearer ${options.token}`) {
+    if (!bearerMatches(req.headers.authorization, options.token)) {
       json(res, 401, { error: 'unauthorized' });
       return;
     }
@@ -882,10 +905,7 @@ export function createStatusService(options: StatusServiceOptions) {
               : {}),
           });
         } catch (error) {
-          json(res, 502, {
-            ok: false,
-            message: error instanceof Error ? error.message : 'Could not save the setting.',
-          });
+          json(res, 502, { ok: false, message: safeSettingSaveError(error) });
         }
         return;
       }
@@ -935,9 +955,8 @@ export function createStatusService(options: StatusServiceOptions) {
 
   const handle = (req: IncomingMessage, res: ServerResponse): void => {
     void route(req, res).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      // Never include settings or tokens; this message is only the failure cause.
-      logger(`gitlab-mr service error: ${message}`);
+      // Never log raw error messages or settings; keep only the error kind.
+      logger(`gitlab-mr service error: ${errorTag(error)}`);
       if (!res.headersSent) {
         json(res, 500, { error: 'internal' });
       } else {

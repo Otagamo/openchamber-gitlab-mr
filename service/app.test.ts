@@ -818,6 +818,81 @@ test("panel /settings reads public settings and saves through the host callback"
   assert.match(failed.body.message, /unavailable/);
 });
 
+test("settings proxy restricts panel origins and never echoes secret error text", async (t) => {
+  const origins: Array<string | undefined> = [];
+  const svc = await startService({
+    settings: { host: "gitlab.wefor.com.br", token: PAT, "display-scope": "current" },
+    writeHostSetting: async (patch, origin) => {
+      origins.push(origin);
+      if (patch.value === "explode") {
+        throw new Error(`host failed with ${PAT} ${SERVICE_TOKEN}`);
+      }
+      return { settings: { host: "gitlab.wefor.com.br", "display-scope": patch.value } };
+    },
+  });
+  t.after(() => svc.close());
+
+  const save = (value: string, origin?: string) =>
+    req(svc.base, "/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "display-scope",
+        value,
+        secret: false,
+        ...(origin ? { origin } : {}),
+      }),
+    });
+
+  const loopback = await save("all", "http://127.0.0.1:57123");
+  assert.equal(loopback.status, 200);
+  assert.equal(origins[0], "http://127.0.0.1:57123");
+  await save("all", "http://localhost:57123");
+  assert.equal(origins[1], "http://localhost:57123");
+  await save("all", "https://remote.example");
+  assert.equal(origins[2], "https://remote.example");
+  await save("all", "http://evil.example");
+  assert.equal(origins[3], undefined);
+  await save("all", "http://192.168.1.10:57123");
+  assert.equal(origins[4], undefined);
+  await save("all", "https://user:pass@remote.example");
+  assert.equal(origins[5], undefined);
+  await save("all", "https://remote.example/path");
+  assert.equal(origins[6], undefined);
+
+  const failed = await save("explode", "http://127.0.0.1:57123");
+  assert.equal(failed.status, 502);
+  assert.equal(failed.body.ok, false);
+  assert.equal(failed.body.message, "Could not save the setting.");
+  assert.ok(!failed.text.includes(PAT));
+  assert.ok(!failed.text.includes(SERVICE_TOKEN));
+});
+
+test("logger keeps only error kinds and never logs tokens", async (t) => {
+  const logs: string[] = [];
+  const svcToken = "svc-secret-logger-token";
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    if (String(input).includes("/api/project")) throw new Error(`boom ${PAT} ${svcToken}`);
+    return new Response("[]", { status: 200 });
+  }) as typeof fetch;
+  const svc = await startService({
+    settings: { host: "gitlab.wefor.com.br", token: PAT, "notify-scope": "all" },
+    fetchImpl,
+    logger: (line) => logs.push(line),
+    stateStore: createMemoryWatchStateStore(),
+    env: { OPENCHAMBER_OPENCODE_URL: "http://127.0.0.1:9", OPENCHAMBER_SERVICE_TOKEN: svcToken },
+  });
+  t.after(() => svc.close());
+  const checked = await req(svc.base, "/check", { method: "POST" });
+  assert.equal(checked.status, 200);
+  assert.ok(logs.length >= 1);
+  for (const line of logs) {
+    assert.ok(!line.includes(PAT));
+    assert.ok(!line.includes(svcToken));
+    assert.ok(!line.includes("boom"));
+  }
+});
+
 test("normalizeHost accepts bare hosts and rejects insecure or malformed values", () => {
   assert.equal(normalizeHost("gitlab.com"), "gitlab.com");
   assert.equal(

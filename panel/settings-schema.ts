@@ -93,3 +93,19 @@ export function settingValue(
 ): string {
   return snapshot[field.id] ?? SETTINGS_DEFAULTS[field.id] ?? '';
 }
+
+/** Keep only non-secret setting ids; a secret field must never live in panel state. */
+export function publicSettingsSnapshot(source: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!source || typeof source !== 'object') return out;
+  const record = source as Record<string, unknown>;
+  for (const section of SETTINGS_SECTIONS) {
+    for (const field of section.fields) {
+      if (field.kind === 'secret') continue;
+      if (!Object.hasOwn(record, field.id)) continue;
+      const value = record[field.id];
+      if (typeof value === 'string' && value) out[field.id] = value;
+    }
+  }
+  return out;
+}

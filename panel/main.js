@@ -2957,6 +2957,20 @@ ${GUEST_UI_LOOK_CSS}`;
   function settingValue(snapshot, field2) {
     return snapshot[field2.id] ?? SETTINGS_DEFAULTS[field2.id] ?? "";
   }
+  function publicSettingsSnapshot(source) {
+    const out = {};
+    if (!source || typeof source !== "object") return out;
+    const record = source;
+    for (const section of SETTINGS_SECTIONS) {
+      for (const field2 of section.fields) {
+        if (field2.kind === "secret") continue;
+        if (!Object.hasOwn(record, field2.id)) continue;
+        const value = record[field2.id];
+        if (typeof value === "string" && value) out[field2.id] = value;
+      }
+    }
+    return out;
+  }
 
   // panel/main.ts
   var host = connectHost();
@@ -3211,7 +3225,7 @@ ${GUEST_UI_LOOK_CSS}`;
         );
       }
       if (result.settings && typeof result.settings === "object") {
-        settingsSnapshot = { ...result.settings };
+        settingsSnapshot = publicSettingsSnapshot(result.settings);
       } else if (secret) {
         delete settingsSnapshot[id];
       } else {
@@ -3327,7 +3341,7 @@ ${GUEST_UI_LOOK_CSS}`;
       const data = JSON.parse(response.body);
       if (!data.ok) return;
       if (data.settings && typeof data.settings === "object") {
-        settingsSnapshot = { ...data.settings };
+        settingsSnapshot = publicSettingsSnapshot(data.settings);
       }
       tokenConfigured = Boolean(data.tokenConfigured);
       if (settingsOpen && !settingsRoot.contains(document.activeElement)) {
@@ -3718,12 +3732,12 @@ ${GUEST_UI_LOOK_CSS}`;
   host.onReady((ctx) => {
     applyHostReady(ctx, document.documentElement);
     if (typeof ctx.locale === "string" && ctx.locale) locale = ctx.locale;
-    settingsSnapshot = { ...ctx.settings ?? {} };
+    settingsSnapshot = publicSettingsSnapshot(ctx.settings);
     if (!mounted) {
       mounted = true;
       buildUi();
       host.onSettings((next) => {
-        settingsSnapshot = { ...next ?? {} };
+        settingsSnapshot = publicSettingsSnapshot(next);
         if (settingsOpen && !settingsRoot.contains(document.activeElement)) {
           setSettingsStatus("");
           settingsStatus = null;

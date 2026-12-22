@@ -41,7 +41,9 @@ function safeWebUrl(value: unknown): string {
   if (typeof value !== 'string') return '';
   try {
     const url = new URL(value.trim());
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : '';
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    if (url.username || url.password) return '';
+    return url.toString();
   } catch {
     return '';
   }
@@ -101,6 +103,7 @@ export async function listMergeRequests(input: ListMergeRequestsInput): Promise<
         'PRIVATE-TOKEN': token,
         Accept: 'application/json',
       },
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
