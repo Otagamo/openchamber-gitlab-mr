@@ -101,16 +101,22 @@
       .count-pill[hidden] {
         display: none;
       }
+      .head-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex: 0 0 auto;
+      }
       .icon-btn {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: 30px;
+        height: 30px;
         flex: 0 0 auto;
-        border: 1px solid transparent;
+        border: 1px solid color-mix(in srgb, var(--mr-border) 85%, transparent);
         border-radius: calc(var(--mr-radius) - 2px);
-        background: transparent;
+        background: color-mix(in srgb, var(--mr-elevated) 95%, transparent);
         color: var(--mr-muted);
         cursor: pointer;
         transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
@@ -118,7 +124,7 @@
       .icon-btn:hover {
         color: var(--mr-fg);
         background: var(--mr-hover);
-        border-color: color-mix(in srgb, var(--mr-border) 70%, transparent);
+        border-color: color-mix(in srgb, var(--mr-primary) 45%, var(--mr-border));
       }
       .icon-btn:focus-visible {
         outline: 2px solid var(--oc-focus, var(--mr-primary));
@@ -420,24 +426,9 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .open-hint {
-        margin-left: auto;
-        display: inline-flex;
-        align-items: center;
-        gap: 3px;
-        flex: 0 0 auto;
-        color: var(--mr-primary-text);
-        font-weight: 550;
-        opacity: 0.62;
-        transition: opacity 120ms ease;
-      }
       .icon-btn:disabled {
         opacity: 0.55;
         cursor: default;
-      }
-      .mr-card:hover .open-hint,
-      .mr-card:focus-within .open-hint {
-        opacity: 1;
       }
       .more-note {
         padding: 7px 10px;

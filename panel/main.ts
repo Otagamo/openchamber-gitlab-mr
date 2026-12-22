@@ -39,6 +39,7 @@ const root = document.querySelector('#root') as HTMLElement;
 let mounted = false;
 let directory: string | null | undefined = undefined;
 let locale = 'en';
+let currentSessionId: string | null = null;
 let loadSeq = 0;
 let hasRendered = false;
 let inFlight = false;
@@ -61,6 +62,8 @@ const REPO_ICON =
   '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293L12 6h7a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5Z"/></svg>';
 const CHECK_ICON =
   '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+const SETTINGS_ICON =
+  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.84 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.67 0-1.25.4-1.51 1Z"/></svg>';
 
 function div(className: string): HTMLDivElement {
   const node = document.createElement('div');
@@ -167,6 +170,52 @@ function toast(kind: 'info' | 'success' | 'error', message: string): void {
   void host.toast({ kind, message }).catch(() => {});
 }
 
+function appBaseUrl(): string | null {
+  const candidates: string[] = [window.location.origin];
+  if (window.location.ancestorOrigins) {
+    for (const origin of window.location.ancestorOrigins) candidates.push(origin);
+  }
+  if (document.referrer) {
+    try {
+      candidates.push(new URL(document.referrer).origin);
+    } catch {
+      // Ignore invalid referrers.
+    }
+  }
+  for (const candidate of candidates) {
+    if (!candidate || candidate === 'null') continue;
+    try {
+      const url = new URL(candidate);
+      if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin;
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return null;
+}
+
+async function openExtensionSettings(): Promise<void> {
+  const origin = appBaseUrl();
+  if (!origin) {
+    toast('error', 'Could not open settings: app address unavailable.');
+    return;
+  }
+  const url = new URL('/', origin);
+  url.searchParams.set('settings', 'extensions');
+  if (currentSessionId) url.searchParams.set('session', currentSessionId);
+  try {
+    await host.openUrl(url.toString());
+  } catch (error) {
+    const message =
+      error instanceof HostRequestError
+        ? `${error.code}: ${error.message}`
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    toast('error', `Could not open settings: ${message}`);
+  }
+}
+
 function actionButton(
   label: string,
   onClick: () => Promise<void>,
@@ -201,8 +250,8 @@ function buildCard(mr: MrItem, project: string, session: SessionTarget | null = 
 
   const openButton = el('button', 'mr-open');
   openButton.type = 'button';
-  openButton.title = 'Open in GitLab';
-  openButton.setAttribute('aria-label', `Open merge request !${mr.iid} in GitLab: ${mr.title}`);
+  openButton.title = 'Browse in GitLab';
+  openButton.setAttribute('aria-label', `Browse merge request !${mr.iid} in GitLab: ${mr.title}`);
   openButton.addEventListener('click', () => {
     void host.openUrl(mr.web_url);
   });
@@ -227,23 +276,30 @@ function buildCard(mr: MrItem, project: string, session: SessionTarget | null = 
   const authorLabel = mr.author ? `@${mr.author}` : 'unknown author';
   const avatar = el('span', 'avatar', (mr.author || '?').slice(0, 1).toUpperCase());
   avatar.setAttribute('aria-hidden', 'true');
-  meta.append(avatar, el('span', 'author', authorLabel), el('span', 'open-hint', 'Open ↗'));
+  meta.append(avatar, el('span', 'author', authorLabel));
   openButton.append(top, title, meta);
 
   const actions = div('mr-actions');
   const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}\n${mr.web_url}\nBranches: ${mr.source_branch} → ${mr.target_branch}`;
   if (session) {
-    const openSession = actionButton(
-      'Open session',
+    const sessionButton = actionButton(
+      'Session',
       () => host.openSession(session.id),
       'Session opened',
     );
-    openSession.title = session.active
+    sessionButton.title = session.active
       ? `Open active session: ${session.title}`
       : `Open latest session: ${session.title}`;
-    actions.append(openSession);
+    actions.append(sessionButton);
   }
+  const browseButton = actionButton(
+    'Browse',
+    () => host.openUrl(mr.web_url),
+    'Opened in GitLab',
+  );
+  browseButton.title = 'Browse merge request in GitLab';
   actions.append(
+    browseButton,
     actionButton(
       'Ask agent',
       () => host.compose({ text: reviewPrompt, mode: 'append' }),
@@ -267,15 +323,6 @@ function buildCard(mr: MrItem, project: string, session: SessionTarget | null = 
     ),
     actionButton('Copy link', () => host.writeClipboard(mr.web_url), 'MR link copied'),
   );
-  if (mr.source_branch) {
-    actions.append(
-      actionButton(
-        'Copy branch',
-        () => host.writeClipboard(mr.source_branch),
-        `Branch ${mr.source_branch} copied`,
-      ),
-    );
-  }
 
   card.append(openButton, actions);
   return card;
@@ -415,6 +462,15 @@ function buildUi(): void {
   countBadge.hidden = true;
   brand.append(mark, el('div', 'title', 'GitLab MRs'), countBadge);
 
+  const actionsGroup = div('head-actions');
+  const settingsButton = el('button', 'icon-btn');
+  settingsButton.type = 'button';
+  settingsButton.title = 'GitLab MRs settings';
+  settingsButton.setAttribute('aria-label', 'Open GitLab MRs settings');
+  settingsButton.innerHTML = SETTINGS_ICON;
+  settingsButton.addEventListener('click', () => {
+    void openExtensionSettings();
+  });
   refreshButton = el('button', 'icon-btn');
   refreshButton.type = 'button';
   refreshButton.title = 'Refresh';
@@ -423,7 +479,8 @@ function buildUi(): void {
   refreshButton.addEventListener('click', () => {
     void refresh();
   });
-  header.append(brand, refreshButton);
+  actionsGroup.append(settingsButton, refreshButton);
+  header.append(brand, actionsGroup);
 
   projectRow = div('project-row');
   projectRow.hidden = true;
@@ -537,6 +594,7 @@ async function load(): Promise<void> {
 host.onReady((ctx) => {
   applyHostReady(ctx, document.documentElement);
   if (typeof ctx.locale === 'string' && ctx.locale) locale = ctx.locale;
+  currentSessionId = ctx.session?.id ?? null;
   if (!mounted) {
     mounted = true;
     buildUi();

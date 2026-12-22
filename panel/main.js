@@ -2890,6 +2890,7 @@ ${GUEST_UI_LOOK_CSS}`;
   var mounted = false;
   var directory = void 0;
   var locale = "en";
+  var currentSessionId = null;
   var loadSeq = 0;
   var hasRendered = false;
   var inFlight = false;
@@ -2907,6 +2908,7 @@ ${GUEST_UI_LOOK_CSS}`;
   var REFRESH_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg>';
   var REPO_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293L12 6h7a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5Z"/></svg>';
   var CHECK_ICON = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+  var SETTINGS_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.84 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.67 0-1.25.4-1.51 1Z"/></svg>';
   function div(className) {
     const node = document.createElement("div");
     node.className = className;
@@ -2994,6 +2996,43 @@ ${GUEST_UI_LOOK_CSS}`;
     void host.toast({ kind, message }).catch(() => {
     });
   }
+  function appBaseUrl() {
+    const candidates = [window.location.origin];
+    if (window.location.ancestorOrigins) {
+      for (const origin of window.location.ancestorOrigins) candidates.push(origin);
+    }
+    if (document.referrer) {
+      try {
+        candidates.push(new URL(document.referrer).origin);
+      } catch {
+      }
+    }
+    for (const candidate of candidates) {
+      if (!candidate || candidate === "null") continue;
+      try {
+        const url = new URL(candidate);
+        if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
+      } catch {
+      }
+    }
+    return null;
+  }
+  async function openExtensionSettings() {
+    const origin = appBaseUrl();
+    if (!origin) {
+      toast("error", "Could not open settings: app address unavailable.");
+      return;
+    }
+    const url = new URL("/", origin);
+    url.searchParams.set("settings", "extensions");
+    if (currentSessionId) url.searchParams.set("session", currentSessionId);
+    try {
+      await host.openUrl(url.toString());
+    } catch (error) {
+      const message = error instanceof HostRequestError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error);
+      toast("error", `Could not open settings: ${message}`);
+    }
+  }
   function actionButton(label, onClick, okMessage, primary2 = false) {
     const button2 = el2("button", primary2 ? "act-btn primary" : "act-btn", label);
     button2.type = "button";
@@ -3016,8 +3055,8 @@ ${GUEST_UI_LOOK_CSS}`;
     card.dataset.draft = mr.draft ? "true" : "false";
     const openButton = el2("button", "mr-open");
     openButton.type = "button";
-    openButton.title = "Open in GitLab";
-    openButton.setAttribute("aria-label", `Open merge request !${mr.iid} in GitLab: ${mr.title}`);
+    openButton.title = "Browse in GitLab";
+    openButton.setAttribute("aria-label", `Browse merge request !${mr.iid} in GitLab: ${mr.title}`);
     openButton.addEventListener("click", () => {
       void host.openUrl(mr.web_url);
     });
@@ -3039,22 +3078,29 @@ ${GUEST_UI_LOOK_CSS}`;
     const authorLabel = mr.author ? `@${mr.author}` : "unknown author";
     const avatar = el2("span", "avatar", (mr.author || "?").slice(0, 1).toUpperCase());
     avatar.setAttribute("aria-hidden", "true");
-    meta.append(avatar, el2("span", "author", authorLabel), el2("span", "open-hint", "Open \u2197"));
+    meta.append(avatar, el2("span", "author", authorLabel));
     openButton.append(top, title, meta);
     const actions = div("mr-actions");
     const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}
 ${mr.web_url}
 Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     if (session) {
-      const openSession = actionButton(
-        "Open session",
+      const sessionButton = actionButton(
+        "Session",
         () => host.openSession(session.id),
         "Session opened"
       );
-      openSession.title = session.active ? `Open active session: ${session.title}` : `Open latest session: ${session.title}`;
-      actions.append(openSession);
+      sessionButton.title = session.active ? `Open active session: ${session.title}` : `Open latest session: ${session.title}`;
+      actions.append(sessionButton);
     }
+    const browseButton = actionButton(
+      "Browse",
+      () => host.openUrl(mr.web_url),
+      "Opened in GitLab"
+    );
+    browseButton.title = "Browse merge request in GitLab";
     actions.append(
+      browseButton,
       actionButton(
         "Ask agent",
         () => host.compose({ text: reviewPrompt, mode: "append" }),
@@ -3077,15 +3123,6 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
       ),
       actionButton("Copy link", () => host.writeClipboard(mr.web_url), "MR link copied")
     );
-    if (mr.source_branch) {
-      actions.append(
-        actionButton(
-          "Copy branch",
-          () => host.writeClipboard(mr.source_branch),
-          `Branch ${mr.source_branch} copied`
-        )
-      );
-    }
     card.append(openButton, actions);
     return card;
   }
@@ -3209,6 +3246,15 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     countBadge = el2("span", "count-pill");
     countBadge.hidden = true;
     brand.append(mark, el2("div", "title", "GitLab MRs"), countBadge);
+    const actionsGroup = div("head-actions");
+    const settingsButton = el2("button", "icon-btn");
+    settingsButton.type = "button";
+    settingsButton.title = "GitLab MRs settings";
+    settingsButton.setAttribute("aria-label", "Open GitLab MRs settings");
+    settingsButton.innerHTML = SETTINGS_ICON;
+    settingsButton.addEventListener("click", () => {
+      void openExtensionSettings();
+    });
     refreshButton = el2("button", "icon-btn");
     refreshButton.type = "button";
     refreshButton.title = "Refresh";
@@ -3217,7 +3263,8 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     refreshButton.addEventListener("click", () => {
       void refresh();
     });
-    header.append(brand, refreshButton);
+    actionsGroup.append(settingsButton, refreshButton);
+    header.append(brand, actionsGroup);
     projectRow = div("project-row");
     projectRow.hidden = true;
     projectRow.innerHTML = REPO_ICON;
@@ -3315,6 +3362,7 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
   host.onReady((ctx) => {
     applyHostReady(ctx, document.documentElement);
     if (typeof ctx.locale === "string" && ctx.locale) locale = ctx.locale;
+    currentSessionId = ctx.session?.id ?? null;
     if (!mounted) {
       mounted = true;
       buildUi();
