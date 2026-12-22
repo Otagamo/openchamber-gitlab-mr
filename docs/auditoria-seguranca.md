@@ -6,7 +6,7 @@ Data: 2026-12-22. Escopo: código da extensão em `service/`, `panel/`, manifest
 
 | Segredo | Onde fica | Quem lê | Nunca sai para |
 | --- | --- | --- | --- |
-| Token GitLab (`token`, secret) | `guest-auth.json` do host; lido via `serviceHost.readSettings()` no processo do serviço | apenas serviço local | painel, Work Status, `/status`, `/mrs`, `/settings`, logs, `watch-state.json` |
+| Token GitLab (`token`, secret) | `guest-auth.json` do host, em **plaintext** (`guests.gitlab-mr.extensionSettings.token.value`) no OpenChamber 2.11.1; lido via `serviceHost.readSettings()` no processo do serviço | apenas serviço local | painel, Work Status, `/status`, `/mrs`, `/settings`, logs, `watch-state.json` |
 | Token do serviço local (`OPENCHAMBER_SERVICE_TOKEN`) | variável de ambiente do processo do serviço | serviço | painel, respostas HTTP, logs |
 | Token de acesso ao OpenCode | `OPENCHAMBER_SERVICE_TOKEN`/`OPENCHAMBER_OPENCODE_URL` no serviço com capability `opencode` | chamadas read-only ao OpenCode | respostas, logs |
 
@@ -38,7 +38,7 @@ Data: 2026-12-22. Escopo: código da extensão em `service/`, `panel/`, manifest
 
 ## Limites residuais (fora do alcance do código da extensão)
 
-- O token GitLab mora em `guest-auth.json` do OpenChamber; a confidencialidade contra outro processo/usuário com acesso ao mesmo perfil do SO ou contra um host OpenChamber comprometido depende do SO/OpenChamber, não da extensão. A extensão apenas não cria cópias nem devolve o valor.
+- O token GitLab mora em `guest-auth.json` do OpenChamber **sem criptografia em repouso** (JSON plaintext com `token.value`; confirmado nesta máquina no OpenChamber 2.11.1). A extensão não escreve nem lê esse arquivo diretamente — usa `readSettings()` — e não cria cópias nem devolve o valor; qualquer processo/usuário com acesso ao perfil do SO (ou backup/sync/malware) consegue ler o arquivo. Proteção em repouso depende do SO/host (ACL da pasta, não sincronizar o arquivo); o serviço não tem como criptografar um secret gerenciado pelo host no contrato atual.
 - O endpoint local do host (`/api/guests/gitlab-mr/settings` e o proxy de service) é a fronteira de confiança do OpenChamber; a extensão assume que o host aplica o isolamento dele (iframe sandbox/opaque origin, proxy com bearer). Qualquer processo local que consiga falar com o host como o app pode alterar settings — comportamento do host, fora do controle do serviço.
 - Durante a digitação/salvamento do token, o valor passa em memória pelo frame do painel e pelo proxy local do host (loopback) até o serviço/host; não é exibido, armazenado no frame nem retorna em respostas.
 - `origin` HTTPS arbitrário é aceito no `POST /settings` para suportar acesso web remoto; o `PATCH` só vai para o caminho fixo `/api/guests/gitlab-mr/settings` e não envia nenhum token existente (apenas o valor informado no próprio salvamento). Em HTTP, só origens loopback são aceitas.

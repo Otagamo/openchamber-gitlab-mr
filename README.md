@@ -90,11 +90,11 @@ O maior custo de RAM é o processo do serviço local (`OpenChamber Extension.exe
 
 ## Segurança
 
-Auditoria completa em [docs/auditoria-seguranca.md](docs/auditoria-seguranca.md).
+Auditoria completa em [docs/auditoria-seguranca.md](docs/auditoria-seguranca.md). **Observação importante:** o OpenChamber 2.11.1 salva o setting `token` (mesmo com `secret: true`) em **plaintext** no `guest-auth.json` (`guests.gitlab-mr.extensionSettings.token.value`), fora do controle da extensão; os controles abaixo impedem exposição via API/log/tela, não leitura por quem acessa o arquivo no SO.
 
 - Somente `GET` na API do GitLab; nenhuma escrita/label/comentário é feita.
 - O serviço só fala com `https://{host}` configurado nas settings; o host do remote é comparado ao host configurado antes de qualquer chamada.
-- O token secreto fica apenas no host e no processo do serviço, nunca em resposta/log da extensão; o painel filtra settings por `publicSettingsSnapshot` (nunca guarda campo secreto), o input é `password` e limpo após salvar; o serviço só escuta em loopback e exige bearer comparado com `timingSafeEqual`.
+- O token secreto é gravado pelo host em `guest-auth.json` em plaintext (comportamento do OpenChamber 2.11.1); a extensão nunca o devolve em resposta/log/estado e só o envia como `PRIVATE-TOKEN` ao GitLab configurado; o painel filtra settings por `publicSettingsSnapshot` (nunca guarda campo secreto), o input é `password` e limpo após salvar; o serviço só escuta em loopback e exige bearer comparado com `timingSafeEqual`.
 - O serviço lê o `.git/config` dos diretórios monitorados/selecionados para resolver o remote compatível; o estado em `watch-state.json` guarda só chave do projeto e último `iid` visto, sem tokens nem conteúdo de MRs.
 - Requests outbound (GitLab, OpenCode, host de settings) usam `redirect: 'error'` para não encaminhar `PRIVATE-TOKEN`/`Authorization` a outro host; respostas do serviço usam `no-store`/`nosniff`; logs usam apenas nome/código do erro; `web_url` com `user:password@` é descartada; erros de settings não ecoam corpo do host.
 - A integração OpenCode é um cliente read-only chamando `/api/project`, `/api/session/active`, `/api/session/<id>` e `/api/session?limit=500`, com o bearer de serviço fornecido pelo host; usa apenas diretório e horário de atualização das sessões e nunca chama endpoints de mensagens (`/message`).
