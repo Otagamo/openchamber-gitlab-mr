@@ -968,6 +968,37 @@ var DISPLAY_DEFAULT_SCOPE = "recent";
 var DISPLAY_MAX_PROJECTS = 50;
 var DISPLAY_CONCURRENCY = 4;
 var DISPLAY_MULTI_CACHE_TTL_MS = 3e4;
+var PUBLIC_SETTING_IDS = [
+  "host",
+  "display-scope",
+  "display-recent-hours",
+  "notify-scope",
+  "notify-interval"
+];
+var ALLOWED_SETTING_IDS = [...PUBLIC_SETTING_IDS, "token"];
+function normalizePanelOrigin(value) {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  if (!raw || raw.length > 500) return null;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username || url.password) return null;
+  if (url.pathname !== "/" || url.search || url.hash) return null;
+  return url.origin;
+}
+function publicSettings(raw) {
+  const out = {};
+  for (const id of PUBLIC_SETTING_IDS) {
+    const value = raw[id];
+    if (typeof value === "string" && value) out[id] = value;
+  }
+  return out;
+}
 function parseDisplayConfig(settings) {
   const scopeRaw = (settings["display-scope"] ?? DISPLAY_DEFAULT_SCOPE).trim();
   const scope = scopeRaw === "current" || scopeRaw === "running" || scopeRaw === "all" ? scopeRaw : "recent";
@@ -1051,6 +1082,37 @@ function createStatusService(options) {
     return readOpenCodeProjectDirectories(env, fetchImpl);
   };
   const getDisplayDirectories = options.getDisplayDirectories ?? defaultDisplayDirectories;
+  const defaultWriteHostSetting = async (patch, appOrigin) => {
+    const callback = env.OPENCHAMBER_HOST_CALLBACK_URL?.trim();
+    let origin = appOrigin ? normalizePanelOrigin(appOrigin) : "";
+    if (!origin && callback) {
+      try {
+        origin = new URL(callback).origin;
+      } catch {
+        origin = "";
+      }
+    }
+    if (!origin) throw new Error("Host settings endpoint is unavailable.");
+    const response = await fetch(`${origin}/api/guests/gitlab-mr/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(patch),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!response.ok) {
+      let detail = "";
+      try {
+        const body2 = await response.json();
+        if (typeof body2.error === "string") detail = body2.error;
+        else if (typeof body2.message === "string") detail = body2.message;
+      } catch {
+      }
+      throw new Error(detail || `Host answered HTTP ${response.status}.`);
+    }
+    const body = await response.json().catch(() => null);
+    return body ?? {};
+  };
+  const writeHostSetting = options.writeHostSetting ?? defaultWriteHostSetting;
   const fetchProjectList = async (host, token2, project, ttlMs) => {
     const key = projectKey(host, project);
     const cached = cache.get(key);
@@ -1508,6 +1570,65 @@ function createStatusService(options) {
         return;
       }
       json(res, 200, await checkWatch());
+      return;
+    }
+    if (url.pathname === "/settings") {
+      if (req.method === "GET") {
+        try {
+          const raw = await options.readSettings();
+          json(res, 200, {
+            ok: true,
+            settings: publicSettings(raw),
+            tokenConfigured: Boolean((raw.token ?? "").trim())
+          });
+        } catch {
+          json(res, 500, { ok: false, message: "Could not read the extension settings." });
+        }
+        return;
+      }
+      if (req.method === "POST") {
+        let body;
+        try {
+          body = JSON.parse(await readBody(req));
+        } catch {
+          json(res, 400, { ok: false, message: "Invalid request." });
+          return;
+        }
+        if (!body || typeof body !== "object") {
+          json(res, 400, { ok: false, message: "Invalid setting." });
+          return;
+        }
+        const record = body;
+        const id = typeof record.id === "string" ? record.id.trim() : "";
+        const value = typeof record.value === "string" ? record.value.trim() : "";
+        if (!id || !value || value.length > 2e3 || !ALLOWED_SETTING_IDS.includes(id)) {
+          json(res, 400, { ok: false, message: "Invalid setting." });
+          return;
+        }
+        const secret = id === "token" ? true : record.secret === true;
+        const panelOrigin = normalizePanelOrigin(
+          record.origin
+        );
+        try {
+          const result = await writeHostSetting(
+            { id, value, secret },
+            panelOrigin ?? void 0
+          );
+          const settings = publicSettings(result.settings ?? {});
+          json(res, 200, {
+            ok: true,
+            settings,
+            ...Array.isArray(result.secretsSet) ? { secretsSet: result.secretsSet.filter((item) => typeof item === "string") } : {}
+          });
+        } catch (error) {
+          json(res, 502, {
+            ok: false,
+            message: error instanceof Error ? error.message : "Could not save the setting."
+          });
+        }
+        return;
+      }
+      json(res, 405, { error: "method-not-allowed" });
       return;
     }
     if (url.pathname === "/mrs") {

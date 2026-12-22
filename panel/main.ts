@@ -1,6 +1,20 @@
-import { connectHost, HostRequestError } from '@openchamber/sdk';
-import { applyHostReady, mountBanner, type BannerHandle, type BannerTone } from '@openchamber/sdk/ui';
-import { directoryKey, pickSessionTarget, type SessionTarget } from './session-target.ts';
+import { connectHost, HostRequestError } from "@openchamber/sdk";
+import {
+  applyHostReady,
+  mountBanner,
+  type BannerHandle,
+  type BannerTone,
+} from "@openchamber/sdk/ui";
+import {
+  directoryKey,
+  pickSessionTarget,
+  type SessionTarget,
+} from "./session-target.ts";
+import {
+  SETTINGS_SECTIONS,
+  settingValue,
+  type SettingsFieldDef,
+} from "./settings-schema.ts";
 
 type MrItem = {
   iid: number;
@@ -13,13 +27,20 @@ type MrItem = {
   updated_at: string;
 };
 
-type Scope = 'current' | 'running' | 'recent' | 'all';
+type Scope = "current" | "running" | "recent" | "all";
 
 type ProjectGroup = {
   project: string;
   mrs: MrItem[];
   total: number | null;
   directories?: string[];
+};
+
+type SettingsSaveResponse = {
+  ok?: boolean;
+  message?: string;
+  settings?: Record<string, string>;
+  secretsSet?: string[];
 };
 
 type MrResponse =
@@ -31,21 +52,24 @@ type MrResponse =
       total: number;
       warnings: string[];
     }
-  | { ok: false; message: string; kind: 'config' | 'error' };
+  | { ok: false; message: string; kind: "config" | "error" };
 
 const host = connectHost();
-const root = document.querySelector('#root') as HTMLElement;
+const root = document.querySelector("#root") as HTMLElement;
 
 let mounted = false;
 let directory: string | null | undefined = undefined;
-let locale = 'en';
-let currentSessionId: string | null = null;
+let locale = "en";
 let loadSeq = 0;
 let hasRendered = false;
 let inFlight = false;
+let settingsOpen = false;
+let settingsSnapshot: Record<string, string> = {};
+let tokenConfigured = false;
 
 let countBadge: HTMLSpanElement;
 let refreshButton: HTMLButtonElement;
+let settingsButton: HTMLButtonElement;
 let projectRow: HTMLDivElement;
 let projectLabel: HTMLSpanElement;
 let notice: HTMLDivElement;
@@ -54,6 +78,9 @@ let emptyRoot: HTMLDivElement;
 let skeletonRoot: HTMLDivElement;
 let listRoot: HTMLDivElement;
 let moreNote: HTMLDivElement;
+let mainView: HTMLDivElement;
+let settingsRoot: HTMLDivElement;
+let settingsStatus: HTMLDivElement | null = null;
 let banner: BannerHandle | null = null;
 
 const REFRESH_ICON =
@@ -64,9 +91,13 @@ const CHECK_ICON =
   '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 const SETTINGS_ICON =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.84 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.67 0-1.25.4-1.51 1Z"/></svg>';
+const SESSION_ICON =
+  '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>';
+const BROWSE_ICON =
+  '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
 
 function div(className: string): HTMLDivElement {
-  const node = document.createElement('div');
+  const node = document.createElement("div");
   node.className = className;
   return node;
 }
@@ -98,16 +129,16 @@ function renderWarnings(warnings: string[]): void {
   clearWarnings();
   if (warnings.length === 0) return;
   for (const warning of warnings) {
-    warningRoot.append(el('div', 'warning-item', warning));
+    warningRoot.append(el("div", "warning-item", warning));
   }
   warningRoot.hidden = false;
 }
 
 function scopeLabel(scope: Scope): string {
-  if (scope === 'running') return 'running sessions';
-  if (scope === 'recent') return 'recent sessions';
-  if (scope === 'all') return 'all projects';
-  return 'current project';
+  if (scope === "running") return "running sessions";
+  if (scope === "recent") return "recent sessions";
+  if (scope === "all") return "all projects";
+  return "current project";
 }
 
 function hideContent(): void {
@@ -126,48 +157,126 @@ function showBanner(tone: BannerTone, heading: string, body: string): void {
 function showEmpty(title: string, body: string): void {
   clearBanner();
   hideContent();
-  const wrap = div('empty');
-  const icon = div('empty-icon');
+  const wrap = div("empty");
+  const icon = div("empty-icon");
   icon.innerHTML = CHECK_ICON;
-  wrap.append(icon, el('div', 'empty-title', title), el('div', 'empty-body', body));
+  wrap.append(
+    icon,
+    el("div", "empty-title", title),
+    el("div", "empty-body", body),
+  );
   emptyRoot.replaceChildren(wrap);
   emptyRoot.hidden = false;
 }
 
 function setBadge(count: number | null): void {
   countBadge.hidden = count == null || count <= 0;
-  if (count != null && count > 0) countBadge.textContent = String(Math.min(999, count));
-  void host.setBadge(count != null && count > 0 ? Math.min(999, count) : null).catch(() => {});
+  if (count != null && count > 0)
+    countBadge.textContent = String(Math.min(999, count));
+  void host
+    .setBadge(count != null && count > 0 ? Math.min(999, count) : null)
+    .catch(() => {});
 }
 
 function setRefreshing(loading: boolean): void {
-  refreshButton.classList.toggle('loading', loading);
+  refreshButton.classList.toggle("loading", loading);
   refreshButton.disabled = loading;
 }
 
 function relativeTime(iso: string): string {
   const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return '';
+  if (!Number.isFinite(ms)) return "";
   const seconds = Math.max(0, Math.round((Date.now() - ms) / 1000));
-  if (seconds < 60) return 'just now';
+  if (seconds < 60) return "just now";
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.round(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
   const days = Math.round(hours / 24);
   if (days < 30) return `${days}d ago`;
-  return new Date(ms).toLocaleDateString('en', { month: 'short', day: 'numeric' });
+  return new Date(ms).toLocaleDateString("en", {
+    month: "short",
+    day: "numeric",
+  });
 }
 
 function fullDate(iso: string): string {
   const ms = Date.parse(iso);
   return Number.isFinite(ms)
-    ? new Date(ms).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })
-    : '';
+    ? new Date(ms).toLocaleString("en", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : "";
 }
 
-function toast(kind: 'info' | 'success' | 'error', message: string): void {
+function toast(kind: "info" | "success" | "error", message: string): void {
   void host.toast({ kind, message }).catch(() => {});
+}
+
+function actionError(error: unknown): string {
+  return error instanceof HostRequestError
+    ? `${error.code}: ${error.message}`
+    : error instanceof Error
+      ? error.message
+      : String(error);
+}
+
+function wireAction(
+  button: HTMLButtonElement,
+  onClick: () => Promise<void>,
+  okMessage: string,
+): void {
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void (async () => {
+      try {
+        await onClick();
+        toast("success", okMessage);
+      } catch (error) {
+        toast("error", `Action failed: ${actionError(error)}`);
+      }
+    })();
+  });
+}
+
+function actionButton(
+  label: string,
+  onClick: () => Promise<void>,
+  okMessage: string,
+  primary = false,
+): HTMLButtonElement {
+  const button = el("button", primary ? "act-btn primary" : "act-btn", label);
+  button.type = "button";
+  wireAction(button, onClick, okMessage);
+  return button;
+}
+
+function metaButton(
+  label: string,
+  icon: string,
+  onClick: () => Promise<void>,
+  okMessage: string,
+  title?: string,
+): HTMLButtonElement {
+  const button = el("button", "meta-btn");
+  button.type = "button";
+  if (title) button.title = title;
+  const iconWrap = el("span", "meta-btn-icon");
+  iconWrap.innerHTML = icon;
+  button.append(iconWrap, document.createTextNode(label));
+  wireAction(button, onClick, okMessage);
+  return button;
+}
+
+function setSettingsStatus(
+  text: string,
+  tone: "info" | "success" | "error" = "info",
+): void {
+  if (!settingsStatus) return;
+  settingsStatus.textContent = text;
+  settingsStatus.dataset.tone = tone;
+  settingsStatus.hidden = !text;
 }
 
 function appBaseUrl(): string | null {
@@ -179,14 +288,13 @@ function appBaseUrl(): string | null {
     try {
       candidates.push(new URL(document.referrer).origin);
     } catch {
-      // Ignore invalid referrers.
+      // Ignore malformed referrers.
     }
   }
-  for (const candidate of candidates) {
-    if (!candidate || candidate === 'null') continue;
+  for (const raw of candidates) {
     try {
-      const url = new URL(candidate);
-      if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin;
+      const url = new URL(raw);
+      if (url.protocol === "http:" || url.protocol === "https:") return url.origin;
     } catch {
       // Try the next candidate.
     }
@@ -194,144 +302,306 @@ function appBaseUrl(): string | null {
   return null;
 }
 
-async function openExtensionSettings(): Promise<void> {
-  const origin = appBaseUrl();
-  if (!origin) {
-    toast('error', 'Could not open settings: app address unavailable.');
+async function saveSetting(
+  id: string,
+  value: string,
+  secret: boolean,
+): Promise<boolean> {
+  setSettingsStatus("Saving…");
+  try {
+    const origin = appBaseUrl();
+    const response = await host.serviceRequest({
+      method: "POST",
+      path: "/settings",
+      body: JSON.stringify({ id, value, secret, ...(origin ? { origin } : {}) }),
+    });
+    let result: SettingsSaveResponse | null = null;
+    if (typeof response.body === "string") {
+      try {
+        result = JSON.parse(response.body) as SettingsSaveResponse;
+      } catch {
+        result = null;
+      }
+    }
+    if (response.status !== 200 || !result || result.ok !== true) {
+      throw new Error(
+        result?.message || `The service answered HTTP ${response.status}.`,
+      );
+    }
+    if (result.settings && typeof result.settings === "object") {
+      settingsSnapshot = { ...result.settings };
+    } else if (secret) {
+      delete settingsSnapshot[id];
+    } else {
+      settingsSnapshot[id] = value;
+    }
+    if (Array.isArray(result.secretsSet)) {
+      tokenConfigured = result.secretsSet.includes("token");
+    }
+    setSettingsStatus("Saved", "success");
+    if (id === "display-scope" || id === "display-recent-hours") {
+      try {
+        await host.serviceRequest({
+          method: "POST",
+          path: "/status",
+          ...(directory ? { query: { directory } } : {}),
+          body: JSON.stringify({ id: "refresh" }),
+        });
+      } catch {
+        // The main view refreshes when settings close.
+      }
+    }
+    return true;
+  } catch (error) {
+    const message = actionError(error);
+    setSettingsStatus(`Could not save: ${message}`, "error");
+    toast("error", `Could not save settings: ${message}`);
+    return false;
+  }
+}
+
+function settingsFieldControl(field: SettingsFieldDef): HTMLElement {
+  if (field.kind === "select") {
+    const select = el("select", "settings-control");
+    select.id = `set-${field.id}`;
+    for (const option of field.options ?? []) {
+      const optionElement = el("option", undefined, option.label);
+      optionElement.value = option.value;
+      select.append(optionElement);
+    }
+    const current = settingValue(settingsSnapshot, field);
+    select.value = [...select.options].some(
+      (option) => option.value === current,
+    )
+      ? current
+      : (field.default ?? "");
+    select.addEventListener("change", () => {
+      void saveSetting(field.id, select.value, false);
+    });
+    return select;
+  }
+  const input = el("input", "settings-control");
+  input.id = `set-${field.id}`;
+  input.type = field.kind === "secret" ? "password" : "text";
+  input.autocomplete = "off";
+  if (field.kind === "secret") {
+    input.value = "";
+    input.placeholder = tokenConfigured
+      ? "Configured — leave blank to keep current token"
+      : (field.placeholder ?? "Access token");
+    input.addEventListener("change", () => {
+      const value = input.value.trim();
+      if (!value) return;
+      void saveSetting(field.id, value, true).then((saved) => {
+        if (!saved) return;
+        input.value = "";
+        input.placeholder = "Token saved";
+      });
+    });
+  } else {
+    const current = settingValue(settingsSnapshot, field);
+    input.value = current;
+    if (field.placeholder) input.placeholder = field.placeholder;
+    input.addEventListener("change", () => {
+      const value = input.value.trim();
+      if (!value || value === current) return;
+      void saveSetting(field.id, value, false);
+    });
+  }
+  return input;
+}
+
+function renderSettingsForm(): void {
+  if (!settingsRoot) return;
+  settingsRoot.replaceChildren();
+  const head = div("settings-head");
+  head.append(el("div", "settings-title", "Settings"));
+  const back = el("button", "settings-back", "Back");
+  back.type = "button";
+  back.addEventListener("click", () => {
+    setSettingsOpen(false);
+  });
+  head.append(back);
+  settingsStatus = div("settings-status");
+  settingsStatus.hidden = true;
+  settingsRoot.append(
+    head,
+    settingsStatus,
+    el("div", "settings-hint", "Changes save automatically."),
+  );
+  for (const section of SETTINGS_SECTIONS) {
+    const block = div("settings-section");
+    block.append(el("div", "settings-section-title", section.title));
+    for (const field of section.fields) {
+      const row = div("settings-field");
+      const label = el("label", "settings-label", field.label);
+      label.htmlFor = `set-${field.id}`;
+      row.append(label, settingsFieldControl(field));
+      block.append(row);
+    }
+    settingsRoot.append(block);
+  }
+}
+
+async function refreshSettingsSnapshot(): Promise<void> {
+  try {
+    const response = await host.serviceRequest({ method: "GET", path: "/settings" });
+    if (response.status !== 200 || typeof response.body !== "string") return;
+    const data = JSON.parse(response.body) as {
+      ok?: boolean;
+      settings?: Record<string, string>;
+      tokenConfigured?: boolean;
+    };
+    if (!data.ok) return;
+    if (data.settings && typeof data.settings === "object") {
+      settingsSnapshot = { ...data.settings };
+    }
+    tokenConfigured = Boolean(data.tokenConfigured);
+    if (settingsOpen && !settingsRoot.contains(document.activeElement)) {
+      settingsStatus = null;
+      renderSettingsForm();
+    }
+  } catch {
+    // The form falls back to the host ready settings.
+  }
+}
+
+function setSettingsOpen(open: boolean): void {
+  settingsOpen = open;
+  settingsButton.classList.toggle("active", open);
+  if (open) {
+    clearBanner();
+    clearWarnings();
+    hideContent();
+    projectRow.hidden = true;
+    mainView.hidden = true;
+    settingsRoot.hidden = false;
+    renderSettingsForm();
+    void refreshSettingsSnapshot();
     return;
   }
-  const url = new URL('/', origin);
-  url.searchParams.set('settings', 'extensions');
-  if (currentSessionId) url.searchParams.set('session', currentSessionId);
-  try {
-    await host.openUrl(url.toString());
-  } catch (error) {
-    const message =
-      error instanceof HostRequestError
-        ? `${error.code}: ${error.message}`
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    toast('error', `Could not open settings: ${message}`);
-  }
+  settingsRoot.hidden = true;
+  settingsRoot.replaceChildren();
+  mainView.hidden = false;
+  void load();
 }
 
-function actionButton(
-  label: string,
-  onClick: () => Promise<void>,
-  okMessage: string,
-  primary = false,
-): HTMLButtonElement {
-  const button = el('button', primary ? 'act-btn primary' : 'act-btn', label);
-  button.type = 'button';
-  button.addEventListener('click', (event) => {
-    event.stopPropagation();
-    void (async () => {
-      try {
-        await onClick();
-        toast('success', okMessage);
-      } catch (error) {
-        const message =
-          error instanceof HostRequestError
-            ? `${error.code}: ${error.message}`
-            : error instanceof Error
-              ? error.message
-              : String(error);
-        toast('error', `Action failed: ${message}`);
-      }
-    })();
-  });
-  return button;
-}
+function buildCard(
+  mr: MrItem,
+  project: string,
+  session: SessionTarget | null = null,
+): HTMLElement {
+  const card = div("mr-card");
+  card.dataset.draft = mr.draft ? "true" : "false";
 
-function buildCard(mr: MrItem, project: string, session: SessionTarget | null = null): HTMLElement {
-  const card = div('mr-card');
-  card.dataset.draft = mr.draft ? 'true' : 'false';
-
-  const openButton = el('button', 'mr-open');
-  openButton.type = 'button';
-  openButton.title = 'Browse in GitLab';
-  openButton.setAttribute('aria-label', `Browse merge request !${mr.iid} in GitLab: ${mr.title}`);
-  openButton.addEventListener('click', () => {
+  const openButton = el("button", "mr-open");
+  openButton.type = "button";
+  openButton.title = "Browse in GitLab";
+  openButton.setAttribute(
+    "aria-label",
+    `Browse merge request !${mr.iid} in GitLab: ${mr.title}`,
+  );
+  openButton.addEventListener("click", () => {
     void host.openUrl(mr.web_url);
   });
 
-  const top = div('mr-top');
-  top.append(el('span', 'state-dot'), el('span', 'iid', `!${mr.iid}`));
-  if (mr.draft) top.append(el('span', 'draft-badge', 'Draft'));
+  const top = div("mr-top");
+  top.append(el("span", "state-dot"), el("span", "iid", `!${mr.iid}`));
+  if (mr.draft) top.append(el("span", "draft-badge", "Draft"));
 
-  const branches = el('span', 'branches');
+  const branches = el("span", "branches");
   branches.title = `${mr.source_branch} → ${mr.target_branch}`;
   branches.append(
-    el('span', undefined, mr.source_branch),
-    el('span', 'arrow', '→'),
-    el('span', undefined, mr.target_branch),
+    el("span", undefined, mr.source_branch),
+    el("span", "arrow", "→"),
+    el("span", undefined, mr.target_branch),
   );
-  const time = el('span', 'time', relativeTime(mr.updated_at));
+  const time = el("span", "time", relativeTime(mr.updated_at));
   time.title = fullDate(mr.updated_at);
   top.append(branches, time);
 
-  const title = el('div', 'mr-title', mr.title);
-  const meta = div('mr-meta');
-  const authorLabel = mr.author ? `@${mr.author}` : 'unknown author';
-  const avatar = el('span', 'avatar', (mr.author || '?').slice(0, 1).toUpperCase());
-  avatar.setAttribute('aria-hidden', 'true');
-  meta.append(avatar, el('span', 'author', authorLabel));
-  openButton.append(top, title, meta);
+  const title = el("div", "mr-title", mr.title);
+  openButton.append(top, title);
 
-  const actions = div('mr-actions');
-  const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}\n${mr.web_url}\nBranches: ${mr.source_branch} → ${mr.target_branch}`;
-  if (session) {
-    const sessionButton = actionButton(
-      'Session',
-      () => host.openSession(session.id),
-      'Session opened',
-    );
-    sessionButton.title = session.active
-      ? `Open active session: ${session.title}`
-      : `Open latest session: ${session.title}`;
-    actions.append(sessionButton);
-  }
-  const browseButton = actionButton(
-    'Browse',
-    () => host.openUrl(mr.web_url),
-    'Opened in GitLab',
+  const meta = div("mr-meta");
+  const authorLabel = mr.author ? `@${mr.author}` : "unknown author";
+  const avatar = el(
+    "span",
+    "avatar",
+    (mr.author || "?").slice(0, 1).toUpperCase(),
   );
-  browseButton.title = 'Browse merge request in GitLab';
+  avatar.setAttribute("aria-hidden", "true");
+  const metaActions = div("meta-actions");
+  if (session) {
+    const sessionButton = metaButton(
+      "Session",
+      SESSION_ICON,
+      () => host.openSession(session.id),
+      "Session opened",
+      session.active
+        ? `Open active session: ${session.title}`
+        : `Open latest session: ${session.title}`,
+    );
+    metaActions.append(sessionButton);
+  }
+  metaActions.append(
+    metaButton(
+      "Browse",
+      BROWSE_ICON,
+      () => host.openUrl(mr.web_url),
+      "Opened in GitLab",
+      "Browse merge request in GitLab",
+    ),
+  );
+  meta.append(avatar, el("span", "author", authorLabel), metaActions);
+
+  const actions = div("mr-actions");
+  const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}\n${mr.web_url}\nBranches: ${mr.source_branch} → ${mr.target_branch}`;
   actions.append(
-    browseButton,
     actionButton(
-      'Ask agent',
-      () => host.compose({ text: reviewPrompt, mode: 'append' }),
-      'Prompt added to chat',
+      "Ask agent",
+      () => host.compose({ text: reviewPrompt, mode: "append" }),
+      "Prompt added to chat",
       true,
     ),
     actionButton(
-      'Attach',
+      "Attach",
       () =>
         host.attach({
-          providerId: 'gitlab-mr',
+          providerId: "gitlab-mr",
           id: `!${mr.iid}`,
           title: `${mr.title} (!${mr.iid})`,
           url: mr.web_url,
-          kind: 'pull',
+          kind: "pull",
           ...(mr.author ? { author: mr.author } : {}),
           branches: { head: mr.source_branch, base: mr.target_branch },
           text: `GitLab merge request !${mr.iid} in ${project}: ${mr.title}`,
         }),
-      'Attached to chat',
+      "Attached to chat",
     ),
-    actionButton('Copy link', () => host.writeClipboard(mr.web_url), 'MR link copied'),
+    actionButton(
+      "Copy link",
+      () => host.writeClipboard(mr.web_url),
+      "MR link copied",
+    ),
   );
 
-  card.append(openButton, actions);
+  card.append(openButton, meta, actions);
   return card;
 }
 
-async function resolveSessionTargets(groups: ProjectGroup[]): Promise<Map<string, SessionTarget>> {
+async function resolveSessionTargets(
+  groups: ProjectGroup[],
+): Promise<Map<string, SessionTarget>> {
   const targets = new Map<string, SessionTarget>();
-  const wanted = groups.filter((group) => group.mrs.length > 0 && (group.directories?.length ?? 0) > 0);
-  if (wanted.length === 0 || typeof host.listProjects !== 'function' || typeof host.listSessions !== 'function') {
+  const wanted = groups.filter(
+    (group) => group.mrs.length > 0 && (group.directories?.length ?? 0) > 0,
+  );
+  if (
+    wanted.length === 0 ||
+    typeof host.listProjects !== "function" ||
+    typeof host.listSessions !== "function"
+  ) {
     return targets;
   }
   let projects: Array<{ id: string; directory: string }> = [];
@@ -344,7 +614,8 @@ async function resolveSessionTargets(groups: ProjectGroup[]): Promise<Map<string
   if (projects.length === 0) return targets;
 
   const projectByDir = new Map<string, string>();
-  for (const project of projects) projectByDir.set(directoryKey(project.directory), project.id);
+  for (const project of projects)
+    projectByDir.set(directoryKey(project.directory), project.id);
   let worktrees: Map<string, string> | null = null;
   for (const group of wanted) {
     const dirs = group.directories ?? [];
@@ -363,7 +634,11 @@ async function resolveSessionTargets(groups: ProjectGroup[]): Promise<Map<string
           try {
             const snapshot = await host.listWorktrees(project.id);
             for (const worktree of snapshot?.worktrees ?? []) {
-              if (worktree.status === 'invalid' || worktree.status === 'missing') continue;
+              if (
+                worktree.status === "invalid" ||
+                worktree.status === "missing"
+              )
+                continue;
               const key = directoryKey(worktree.directory);
               if (!worktrees.has(key)) worktrees.set(key, project.id);
             }
@@ -392,18 +667,21 @@ async function resolveSessionTargets(groups: ProjectGroup[]): Promise<Map<string
   return targets;
 }
 
-function renderData(data: Extract<MrResponse, { ok: true }>, sessionTargets: Map<string, SessionTarget>): void {
+function renderData(
+  data: Extract<MrResponse, { ok: true }>,
+  sessionTargets: Map<string, SessionTarget>,
+): void {
   clearBanner();
   hideContent();
   skeletonRoot.hidden = true;
   renderWarnings(data.warnings ?? []);
-  if (data.scope === 'current') {
+  if (data.scope === "current") {
     const group = data.projects[0];
-    projectLabel.textContent = group?.project ?? '';
-    projectRow.title = group?.project ?? '';
+    projectLabel.textContent = group?.project ?? "";
+    projectRow.title = group?.project ?? "";
     projectRow.hidden = !group;
   } else {
-    projectLabel.textContent = `${data.checked} project${data.checked === 1 ? '' : 's'} · ${scopeLabel(data.scope)}`;
+    projectLabel.textContent = `${data.checked} project${data.checked === 1 ? "" : "s"} · ${scopeLabel(data.scope)}`;
     projectRow.title = projectLabel.textContent;
     projectRow.hidden = false;
   }
@@ -415,30 +693,36 @@ function renderData(data: Extract<MrResponse, { ok: true }>, sessionTargets: Map
     const body =
       data.checked === 0
         ? `No GitLab projects matched ${scopeLabel(data.scope)}.`
-        : data.scope === 'current'
-          ? `Everything is up to date in ${current ?? 'this project'}.`
-          : `Everything is up to date across ${data.checked} project${data.checked === 1 ? '' : 's'}.`;
-    showEmpty('No open merge requests', body);
+        : data.scope === "current"
+          ? `Everything is up to date in ${current ?? "this project"}.`
+          : `Everything is up to date across ${data.checked} project${data.checked === 1 ? "" : "s"}.`;
+    showEmpty("No open merge requests", body);
     return;
   }
 
-  const list = div('mr-list');
-  list.setAttribute('role', 'list');
+  const list = div("mr-list");
+  list.setAttribute("role", "list");
   let shown = 0;
   for (const group of groups) {
-    const section = div('project-group');
-    if (data.scope !== 'current' || groups.length > 1) {
-      const head = div('group-head');
-      const icon = el('span', 'group-icon');
+    const section = div("project-group");
+    if (data.scope !== "current" || groups.length > 1) {
+      const head = div("group-head");
+      const icon = el("span", "group-icon");
       icon.innerHTML = REPO_ICON;
-      const name = el('span', 'group-project', group.project);
+      const name = el("span", "group-project", group.project);
       name.title = group.project;
-      head.append(icon, name, el('span', 'group-count', String(group.total ?? group.mrs.length)));
+      head.append(
+        icon,
+        name,
+        el("span", "group-count", String(group.total ?? group.mrs.length)),
+      );
       section.append(head);
     }
-    const cards = div('group-cards');
+    const cards = div("group-cards");
     for (const mr of group.mrs) {
-      cards.append(buildCard(mr, group.project, sessionTargets.get(group.project) ?? null));
+      cards.append(
+        buildCard(mr, group.project, sessionTargets.get(group.project) ?? null),
+      );
       shown += 1;
     }
     section.append(cards);
@@ -454,57 +738,72 @@ function renderData(data: Extract<MrResponse, { ok: true }>, sessionTargets: Map
 }
 
 function buildUi(): void {
-  const header = div('head');
-  const brand = div('brand');
-  const mark = el('span', 'brand-mark', '!');
-  mark.setAttribute('aria-hidden', 'true');
-  countBadge = el('span', 'count-pill');
+  const header = div("head");
+  const brand = div("brand");
+  const mark = el("span", "brand-mark", "!");
+  mark.setAttribute("aria-hidden", "true");
+  countBadge = el("span", "count-pill");
   countBadge.hidden = true;
-  brand.append(mark, el('div', 'title', 'GitLab MRs'), countBadge);
+  brand.append(mark, el("div", "title", "GitLab MRs"), countBadge);
 
-  const actionsGroup = div('head-actions');
-  const settingsButton = el('button', 'icon-btn');
-  settingsButton.type = 'button';
-  settingsButton.title = 'GitLab MRs settings';
-  settingsButton.setAttribute('aria-label', 'Open GitLab MRs settings');
+  const actionsGroup = div("head-actions");
+  settingsButton = el("button", "icon-btn");
+  settingsButton.type = "button";
+  settingsButton.title = "GitLab MRs settings";
+  settingsButton.setAttribute("aria-label", "GitLab MRs settings");
   settingsButton.innerHTML = SETTINGS_ICON;
-  settingsButton.addEventListener('click', () => {
-    void openExtensionSettings();
+  settingsButton.addEventListener("click", () => {
+    setSettingsOpen(!settingsOpen);
   });
-  refreshButton = el('button', 'icon-btn');
-  refreshButton.type = 'button';
-  refreshButton.title = 'Refresh';
-  refreshButton.setAttribute('aria-label', 'Refresh merge requests');
+  refreshButton = el("button", "icon-btn");
+  refreshButton.type = "button";
+  refreshButton.title = "Refresh";
+  refreshButton.setAttribute("aria-label", "Refresh merge requests");
   refreshButton.innerHTML = REFRESH_ICON;
-  refreshButton.addEventListener('click', () => {
+  refreshButton.addEventListener("click", () => {
     void refresh();
   });
   actionsGroup.append(settingsButton, refreshButton);
   header.append(brand, actionsGroup);
 
-  projectRow = div('project-row');
+  projectRow = div("project-row");
   projectRow.hidden = true;
   projectRow.innerHTML = REPO_ICON;
-  projectLabel = el('span', 'project');
+  projectLabel = el("span", "project");
   projectRow.append(projectLabel);
 
-  const body = div('body');
-  notice = div('notice');
-  warningRoot = div('warnings');
+  const body = div("body");
+  notice = div("notice");
+  warningRoot = div("warnings");
   warningRoot.hidden = true;
-  emptyRoot = div('empty-host');
-  skeletonRoot = div('skeleton-wrap');
+  emptyRoot = div("empty-host");
+  skeletonRoot = div("skeleton-wrap");
   skeletonRoot.hidden = true;
-  skeletonRoot.append(div('skeleton-card'), div('skeleton-card'), div('skeleton-card'));
-  listRoot = div('list-host');
+  skeletonRoot.append(
+    div("skeleton-card"),
+    div("skeleton-card"),
+    div("skeleton-card"),
+  );
+  listRoot = div("list-host");
   listRoot.hidden = true;
-  moreNote = div('more-note');
+  moreNote = div("more-note");
   moreNote.hidden = true;
-  body.append(notice, warningRoot, emptyRoot, skeletonRoot, listRoot, moreNote);
+  mainView = div("main-view");
+  mainView.append(
+    notice,
+    warningRoot,
+    emptyRoot,
+    skeletonRoot,
+    listRoot,
+    moreNote,
+  );
+  settingsRoot = div("settings-host");
+  settingsRoot.hidden = true;
+  body.append(mainView, settingsRoot);
   root.replaceChildren(header, projectRow, body);
 
   window.setInterval(() => {
-    if (!inFlight && !document.hidden) void load();
+    if (!settingsOpen && !inFlight && !document.hidden) void load();
   }, 10_000);
 }
 
@@ -514,17 +813,17 @@ function resetForDirectory(): void {
   clearWarnings();
   hideContent();
   projectRow.hidden = true;
-  projectLabel.textContent = '';
+  projectLabel.textContent = "";
   setBadge(null);
 }
 
 async function refresh(): Promise<void> {
   try {
     await host.serviceRequest({
-      method: 'POST',
-      path: '/status',
+      method: "POST",
+      path: "/status",
       ...(directory ? { query: { directory } } : {}),
-      body: JSON.stringify({ id: 'refresh' }),
+      body: JSON.stringify({ id: "refresh" }),
     });
   } catch {
     // The following read reports an unavailable service.
@@ -533,6 +832,7 @@ async function refresh(): Promise<void> {
 }
 
 async function load(): Promise<void> {
+  if (settingsOpen) return;
   const current = ++loadSeq;
   clearBanner();
   inFlight = true;
@@ -545,23 +845,25 @@ async function load(): Promise<void> {
 
   try {
     const result = await host.serviceRequest({
-      method: 'GET',
-      path: '/mrs',
+      method: "GET",
+      path: "/mrs",
       query: directory ? { directory, locale } : { locale },
     });
     if (current !== loadSeq) return;
-    if (result.status !== 200 || typeof result.body !== 'string') {
+    if (result.status !== 200 || typeof result.body !== "string") {
       throw new Error(`The service answered HTTP ${result.status}.`);
     }
     const data = JSON.parse(result.body) as MrResponse;
-    if (!data || typeof data !== 'object' || typeof data.ok !== 'boolean') {
-      throw new Error('Unexpected response from the service.');
+    if (!data || typeof data !== "object" || typeof data.ok !== "boolean") {
+      throw new Error("Unexpected response from the service.");
     }
     if (!data.ok) {
       resetForDirectory();
       showBanner(
-        data.kind === 'config' ? 'warning' : 'error',
-        data.kind === 'config' ? 'Configuration needed' : 'Could not load merge requests',
+        data.kind === "config" ? "warning" : "error",
+        data.kind === "config"
+          ? "Configuration needed"
+          : "Could not load merge requests",
         data.message,
       );
       return;
@@ -575,13 +877,13 @@ async function load(): Promise<void> {
     resetForDirectory();
     const message =
       error instanceof HostRequestError
-        ? error.code === 'NO_SERVICE'
+        ? error.code === "NO_SERVICE"
           ? "Allow this extension's local service in Settings → Extensions."
           : `${error.code}: ${error.message}`
         : error instanceof Error
           ? error.message
           : String(error);
-    showBanner('error', 'Could not load merge requests', message);
+    showBanner("error", "Could not load merge requests", message);
   } finally {
     if (current === loadSeq) {
       inFlight = false;
@@ -593,15 +895,24 @@ async function load(): Promise<void> {
 
 host.onReady((ctx) => {
   applyHostReady(ctx, document.documentElement);
-  if (typeof ctx.locale === 'string' && ctx.locale) locale = ctx.locale;
-  currentSessionId = ctx.session?.id ?? null;
+  if (typeof ctx.locale === "string" && ctx.locale) locale = ctx.locale;
+  settingsSnapshot = { ...(ctx.settings ?? {}) };
   if (!mounted) {
     mounted = true;
     buildUi();
+    host.onSettings((next) => {
+      settingsSnapshot = { ...(next ?? {}) };
+      if (settingsOpen && !settingsRoot.contains(document.activeElement)) {
+        setSettingsStatus("");
+        settingsStatus = null;
+        renderSettingsForm();
+      }
+    });
   }
-  if (ctx.directory !== directory) {
+  const directoryChanged = ctx.directory !== directory;
+  if (directoryChanged) {
     directory = ctx.directory;
     resetForDirectory();
-    void load();
   }
+  if (!settingsOpen && directoryChanged) void load();
 });

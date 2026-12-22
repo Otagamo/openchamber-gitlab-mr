@@ -175,6 +175,15 @@
         gap: 8px;
         padding-right: 1px;
       }
+      .main-view {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .main-view[hidden],
+      .settings-host[hidden] {
+        display: none;
+      }
       .body::-webkit-scrollbar {
         width: 8px;
       }
@@ -288,6 +297,11 @@
         border: 0;
         background: transparent;
         cursor: pointer;
+      }
+      .icon-btn.active {
+        color: var(--mr-primary-text);
+        border-color: color-mix(in srgb, var(--mr-primary) 55%, var(--mr-border));
+        background: color-mix(in srgb, var(--mr-primary) 12%, var(--mr-elevated));
       }
       .mr-open:focus-visible {
         outline: 2px solid var(--oc-focus, var(--mr-primary));
@@ -404,8 +418,50 @@
         align-items: center;
         gap: 5px;
         min-width: 0;
+        padding: 0 11px 8px;
         font-size: 10.5px;
         color: var(--mr-muted);
+      }
+      .meta-actions {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex: 0 0 auto;
+      }
+      .meta-btn {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 22px;
+        padding: 0 6px;
+        border: 1px solid color-mix(in srgb, var(--mr-border) 85%, transparent);
+        border-radius: calc(var(--mr-radius) - 3px);
+        background: color-mix(in srgb, var(--mr-elevated) 95%, transparent);
+        color: var(--mr-fg);
+        font-size: 10px;
+        font-weight: 550;
+        line-height: 1;
+        cursor: pointer;
+        transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+      }
+      .meta-btn:hover {
+        color: var(--mr-primary-text);
+        background: var(--mr-hover);
+        border-color: color-mix(in srgb, var(--mr-primary) 48%, var(--mr-border));
+      }
+      .meta-btn:focus-visible {
+        outline: 2px solid var(--oc-focus, var(--mr-primary));
+        outline-offset: 1px;
+      }
+      .meta-btn-icon {
+        display: inline-flex;
+        align-items: center;
+        color: var(--mr-muted);
+      }
+      .meta-btn:hover .meta-btn-icon {
+        color: var(--mr-primary-text);
       }
       .avatar {
         display: inline-flex;
@@ -440,6 +496,97 @@
       }
       .more-note[hidden] {
         display: none;
+      }
+      .settings-host {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        padding-bottom: 4px;
+      }
+      .settings-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .settings-title {
+        font-size: 12.5px;
+        font-weight: 650;
+      }
+      .settings-back {
+        appearance: none;
+        height: 24px;
+        padding: 0 8px;
+        border: 1px solid color-mix(in srgb, var(--mr-border) 85%, transparent);
+        border-radius: calc(var(--mr-radius) - 3px);
+        background: color-mix(in srgb, var(--mr-elevated) 95%, transparent);
+        color: var(--mr-muted);
+        font-size: 10.5px;
+        cursor: pointer;
+      }
+      .settings-back:hover {
+        color: var(--mr-fg);
+        border-color: color-mix(in srgb, var(--mr-primary) 45%, var(--mr-border));
+      }
+      .settings-hint {
+        margin-top: -4px;
+        font-size: 10px;
+        color: var(--mr-muted);
+      }
+      .settings-status {
+        padding: 5px 8px;
+        border-radius: calc(var(--mr-radius) - 3px);
+        background: var(--mr-elevated);
+        font-size: 10.5px;
+        color: var(--mr-muted);
+      }
+      .settings-status[hidden] {
+        display: none;
+      }
+      .settings-status[data-tone="success"] {
+        color: var(--mr-success);
+      }
+      .settings-status[data-tone="error"] {
+        color: var(--mr-error);
+      }
+      .settings-section {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 9px;
+        border: 1px solid color-mix(in srgb, var(--mr-border) 70%, transparent);
+        border-radius: var(--mr-radius);
+        background: color-mix(in srgb, var(--mr-elevated) 75%, transparent);
+      }
+      .settings-section-title {
+        font-size: 11px;
+        font-weight: 650;
+        color: var(--mr-fg);
+      }
+      .settings-field {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .settings-label {
+        font-size: 10px;
+        color: var(--mr-muted);
+      }
+      .settings-control {
+        width: 100%;
+        box-sizing: border-box;
+        appearance: auto;
+        padding: 5px 6px;
+        border: 1px solid color-mix(in srgb, var(--mr-border) 80%, transparent);
+        border-radius: calc(var(--mr-radius) - 3px);
+        background: var(--mr-bg);
+        color: var(--mr-fg);
+        font: inherit;
+        font-size: 11px;
+        outline: none;
+      }
+      .settings-control:focus {
+        border-color: var(--mr-primary);
       }
 
       .empty,

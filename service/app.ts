@@ -46,6 +46,14 @@ export type StatusServiceOptions = {
   }) => Promise<unknown>;
   getWatchDirectories?: (scope: 'all' | 'running') => Promise<string[]>;
   getDisplayDirectories?: (scope: Exclude<DisplayScope, 'current'>, recentMs: number) => Promise<string[]>;
+  writeHostSetting?: (
+    patch: {
+      id: string;
+      value: string;
+      secret: boolean;
+    },
+    appOrigin?: string,
+  ) => Promise<{ settings?: Record<string, unknown>; secretsSet?: unknown }>;
   watchHeartbeatMs?: number;
 };
 
@@ -112,6 +120,39 @@ const DISPLAY_DEFAULT_SCOPE: DisplayScope = 'recent';
 const DISPLAY_MAX_PROJECTS = 50;
 const DISPLAY_CONCURRENCY = 4;
 const DISPLAY_MULTI_CACHE_TTL_MS = 30_000;
+const PUBLIC_SETTING_IDS = [
+  'host',
+  'display-scope',
+  'display-recent-hours',
+  'notify-scope',
+  'notify-interval',
+] as const;
+const ALLOWED_SETTING_IDS = [...PUBLIC_SETTING_IDS, 'token'] as const;
+
+function normalizePanelOrigin(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  if (!raw || raw.length > 500) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  if (url.pathname !== '/' || url.search || url.hash) return null;
+  return url.origin;
+}
+
+function publicSettings(raw: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const id of PUBLIC_SETTING_IDS) {
+    const value = raw[id];
+    if (typeof value === 'string' && value) out[id] = value;
+  }
+  return out;
+}
 
 export function parseDisplayConfig(settings: Record<string, string>): DisplayConfig {
   const scopeRaw = (settings['display-scope'] ?? DISPLAY_DEFAULT_SCOPE).trim();
@@ -215,6 +256,48 @@ export function createStatusService(options: StatusServiceOptions) {
     return readOpenCodeProjectDirectories(env, fetchImpl);
   };
   const getDisplayDirectories = options.getDisplayDirectories ?? defaultDisplayDirectories;
+
+  const defaultWriteHostSetting = async (
+    patch: {
+      id: string;
+      value: string;
+      secret: boolean;
+    },
+    appOrigin?: string,
+  ): Promise<{ settings?: Record<string, unknown>; secretsSet?: unknown }> => {
+    const callback = env.OPENCHAMBER_HOST_CALLBACK_URL?.trim();
+    let origin = appOrigin ? normalizePanelOrigin(appOrigin) : '';
+    if (!origin && callback) {
+      try {
+        origin = new URL(callback).origin;
+      } catch {
+        origin = '';
+      }
+    }
+    if (!origin) throw new Error('Host settings endpoint is unavailable.');
+    const response = await fetch(`${origin}/api/guests/gitlab-mr/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(patch),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) {
+      let detail = '';
+      try {
+        const body = (await response.json()) as { error?: unknown; message?: unknown };
+        if (typeof body.error === 'string') detail = body.error;
+        else if (typeof body.message === 'string') detail = body.message;
+      } catch {
+        // Keep the status as the failure detail.
+      }
+      throw new Error(detail || `Host answered HTTP ${response.status}.`);
+    }
+    const body = (await response.json().catch(() => null)) as
+      | { settings?: Record<string, unknown>; secretsSet?: unknown }
+      | null;
+    return body ?? {};
+  };
+  const writeHostSetting = options.writeHostSetting ?? defaultWriteHostSetting;
 
   const fetchProjectList = async (
     host: string,
@@ -745,6 +828,68 @@ export function createStatusService(options: StatusServiceOptions) {
         return;
       }
       json(res, 200, await checkWatch());
+      return;
+    }
+
+    if (url.pathname === '/settings') {
+      if (req.method === 'GET') {
+        try {
+          const raw = await options.readSettings();
+          json(res, 200, {
+            ok: true,
+            settings: publicSettings(raw),
+            tokenConfigured: Boolean((raw.token ?? '').trim()),
+          });
+        } catch {
+          json(res, 500, { ok: false, message: 'Could not read the extension settings.' });
+        }
+        return;
+      }
+      if (req.method === 'POST') {
+        let body: unknown;
+        try {
+          body = JSON.parse(await readBody(req));
+        } catch {
+          json(res, 400, { ok: false, message: 'Invalid request.' });
+          return;
+        }
+        if (!body || typeof body !== 'object') {
+          json(res, 400, { ok: false, message: 'Invalid setting.' });
+          return;
+        }
+        const record = body as { id?: unknown; value?: unknown; secret?: unknown };
+        const id = typeof record.id === 'string' ? record.id.trim() : '';
+        const value = typeof record.value === 'string' ? record.value.trim() : '';
+        if (!id || !value || value.length > 2000 || !(ALLOWED_SETTING_IDS as readonly string[]).includes(id)) {
+          json(res, 400, { ok: false, message: 'Invalid setting.' });
+          return;
+        }
+        const secret = id === 'token' ? true : record.secret === true;
+        const panelOrigin = normalizePanelOrigin(
+          (record as { origin?: unknown }).origin,
+        );
+        try {
+          const result = await writeHostSetting(
+            { id, value, secret },
+            panelOrigin ?? undefined,
+          );
+          const settings = publicSettings(result.settings ?? {});
+          json(res, 200, {
+            ok: true,
+            settings,
+            ...(Array.isArray(result.secretsSet)
+              ? { secretsSet: result.secretsSet.filter((item): item is string => typeof item === 'string') }
+              : {}),
+          });
+        } catch (error) {
+          json(res, 502, {
+            ok: false,
+            message: error instanceof Error ? error.message : 'Could not save the setting.',
+          });
+        }
+        return;
+      }
+      json(res, 405, { error: 'method-not-allowed' });
       return;
     }
 

@@ -69,6 +69,7 @@ async function startService(options: TestServiceOptions = {}) {
     notify: options.notify,
     getWatchDirectories: options.getWatchDirectories,
     getDisplayDirectories: options.getDisplayDirectories,
+    writeHostSetting: options.writeHostSetting,
     watchHeartbeatMs: options.watchHeartbeatMs,
   });
 
@@ -734,6 +735,87 @@ test("keepRunning watcher polls on start and again when the interval is due", as
   const stoppedAt = fetches;
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(fetches, stoppedAt);
+});
+
+test("panel /settings reads public settings and saves through the host callback", async (t) => {
+  const patches: Array<{ id: string; value: string; secret: boolean }> = [];
+  const origins: Array<string | undefined> = [];
+  const svc = await startService({
+    settings: { host: "gitlab.wefor.com.br", token: PAT, "display-scope": "recent" },
+    writeHostSetting: async (patch, origin) => {
+      patches.push(patch);
+      origins.push(origin);
+      return {
+        settings: {
+          host: "gitlab.wefor.com.br",
+          "display-scope": patch.id === "display-scope" ? patch.value : "recent",
+        },
+        secretsSet: ["token"],
+      };
+    },
+  });
+  t.after(() => svc.close());
+
+  const current = await req(svc.base, "/settings");
+  assert.equal(current.status, 200);
+  assert.equal(current.body.ok, true);
+  assert.equal(current.body.tokenConfigured, true);
+  assert.equal(current.body.settings["display-scope"], "recent");
+  assert.ok(!current.text.includes(PAT));
+  assert.ok(!("token" in current.body.settings));
+
+  const saved = await req(svc.base, "/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "display-scope",
+      value: "all",
+      secret: false,
+      origin: "http://127.0.0.1:57123",
+    }),
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.ok, true);
+  assert.equal(saved.body.settings["display-scope"], "all");
+  assert.deepEqual(saved.body.secretsSet, ["token"]);
+  assert.deepEqual(patches[0], { id: "display-scope", value: "all", secret: false });
+  assert.equal(origins[0], "http://127.0.0.1:57123");
+  assert.ok(!saved.text.includes(PAT));
+
+  const token = await req(svc.base, "/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "token", value: "new-secret", secret: false }),
+  });
+  assert.equal(token.status, 200);
+  assert.deepEqual(patches[1], { id: "token", value: "new-secret", secret: true });
+  assert.ok(!token.text.includes("new-secret"));
+
+  const invalid = await req(svc.base, "/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "unknown", value: "x", secret: false }),
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.ok, false);
+  assert.equal((await req(svc.base, "/settings", { method: "POST", body: "not json" })).status, 400);
+  assert.equal((await req(svc.base, "/settings", {}, false)).status, 401);
+  assert.equal((await req(svc.base, "/settings", { method: "PUT" })).status, 405);
+
+  const broken = await startService({
+    writeHostSetting: async () => {
+      throw new Error("Host settings endpoint is unavailable.");
+    },
+  });
+  t.after(() => broken.close());
+  const failed = await req(broken.base, "/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "host", value: "gitlab.com", secret: false }),
+  });
+  assert.equal(failed.status, 502);
+  assert.equal(failed.body.ok, false);
+  assert.match(failed.body.message, /unavailable/);
 });
 
 test("normalizeHost accepts bare hosts and rejects insecure or malformed values", () => {

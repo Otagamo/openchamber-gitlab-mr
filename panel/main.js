@@ -2884,18 +2884,95 @@ ${GUEST_UI_LOOK_CSS}`;
     };
   }
 
+  // panel/settings-schema.ts
+  var SETTINGS_SECTIONS = [
+    {
+      title: "GitLab",
+      fields: [
+        { id: "host", label: "GitLab host", kind: "text", default: "gitlab.com", placeholder: "gitlab.com" },
+        { id: "token", label: "Access token (read_api)", kind: "secret", placeholder: "Leave blank to keep current token" }
+      ]
+    },
+    {
+      title: "Merge requests",
+      fields: [
+        {
+          id: "display-scope",
+          label: "Projects shown",
+          kind: "select",
+          default: "recent",
+          options: [
+            { value: "current", label: "Current project only" },
+            { value: "running", label: "Projects with running sessions" },
+            { value: "recent", label: "Projects with recent sessions" },
+            { value: "all", label: "All registered projects" }
+          ]
+        },
+        {
+          id: "display-recent-hours",
+          label: "Recent session window",
+          kind: "select",
+          default: "24",
+          options: [
+            { value: "1", label: "Last hour" },
+            { value: "24", label: "Last 24 hours" },
+            { value: "72", label: "Last 3 days" },
+            { value: "168", label: "Last 7 days" }
+          ]
+        }
+      ]
+    },
+    {
+      title: "Notifications",
+      fields: [
+        {
+          id: "notify-scope",
+          label: "Projects to watch",
+          kind: "select",
+          default: "all",
+          options: [
+            { value: "all", label: "All registered projects" },
+            { value: "running", label: "Projects with running sessions" },
+            { value: "off", label: "Off" }
+          ]
+        },
+        {
+          id: "notify-interval",
+          label: "Check interval",
+          kind: "select",
+          default: "2",
+          options: [
+            { value: "1", label: "Every minute" },
+            { value: "2", label: "Every 2 minutes" },
+            { value: "5", label: "Every 5 minutes" },
+            { value: "10", label: "Every 10 minutes" }
+          ]
+        }
+      ]
+    }
+  ];
+  var SETTINGS_DEFAULTS = Object.fromEntries(
+    SETTINGS_SECTIONS.flatMap((section) => section.fields).filter((field2) => field2.default != null).map((field2) => [field2.id, field2.default])
+  );
+  function settingValue(snapshot, field2) {
+    return snapshot[field2.id] ?? SETTINGS_DEFAULTS[field2.id] ?? "";
+  }
+
   // panel/main.ts
   var host = connectHost();
   var root = document.querySelector("#root");
   var mounted = false;
   var directory = void 0;
   var locale = "en";
-  var currentSessionId = null;
   var loadSeq = 0;
   var hasRendered = false;
   var inFlight = false;
+  var settingsOpen = false;
+  var settingsSnapshot = {};
+  var tokenConfigured = false;
   var countBadge;
   var refreshButton;
+  var settingsButton;
   var projectRow;
   var projectLabel;
   var notice;
@@ -2904,11 +2981,16 @@ ${GUEST_UI_LOOK_CSS}`;
   var skeletonRoot;
   var listRoot;
   var moreNote;
+  var mainView;
+  var settingsRoot;
+  var settingsStatus = null;
   var banner = null;
   var REFRESH_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg>';
   var REPO_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a1 1 0 0 1 1-1h4.586a1 1 0 0 1 .707.293L12 6h7a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5Z"/></svg>';
   var CHECK_ICON = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
   var SETTINGS_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.84 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.67 0-1.25.4-1.51 1Z"/></svg>';
+  var SESSION_ICON = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>';
+  var BROWSE_ICON = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
   function div(className) {
     const node = document.createElement("div");
     node.className = className;
@@ -2961,13 +3043,18 @@ ${GUEST_UI_LOOK_CSS}`;
     const wrap = div("empty");
     const icon2 = div("empty-icon");
     icon2.innerHTML = CHECK_ICON;
-    wrap.append(icon2, el2("div", "empty-title", title), el2("div", "empty-body", body));
+    wrap.append(
+      icon2,
+      el2("div", "empty-title", title),
+      el2("div", "empty-body", body)
+    );
     emptyRoot.replaceChildren(wrap);
     emptyRoot.hidden = false;
   }
   function setBadge(count) {
     countBadge.hidden = count == null || count <= 0;
-    if (count != null && count > 0) countBadge.textContent = String(Math.min(999, count));
+    if (count != null && count > 0)
+      countBadge.textContent = String(Math.min(999, count));
     void host.setBadge(count != null && count > 0 ? Math.min(999, count) : null).catch(() => {
     });
   }
@@ -2986,15 +3073,59 @@ ${GUEST_UI_LOOK_CSS}`;
     if (hours < 24) return `${hours}h ago`;
     const days = Math.round(hours / 24);
     if (days < 30) return `${days}d ago`;
-    return new Date(ms).toLocaleDateString("en", { month: "short", day: "numeric" });
+    return new Date(ms).toLocaleDateString("en", {
+      month: "short",
+      day: "numeric"
+    });
   }
   function fullDate(iso) {
     const ms = Date.parse(iso);
-    return Number.isFinite(ms) ? new Date(ms).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" }) : "";
+    return Number.isFinite(ms) ? new Date(ms).toLocaleString("en", {
+      dateStyle: "medium",
+      timeStyle: "short"
+    }) : "";
   }
   function toast(kind, message) {
     void host.toast({ kind, message }).catch(() => {
     });
+  }
+  function actionError(error) {
+    return error instanceof HostRequestError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error);
+  }
+  function wireAction(button2, onClick, okMessage) {
+    button2.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void (async () => {
+        try {
+          await onClick();
+          toast("success", okMessage);
+        } catch (error) {
+          toast("error", `Action failed: ${actionError(error)}`);
+        }
+      })();
+    });
+  }
+  function actionButton(label, onClick, okMessage, primary2 = false) {
+    const button2 = el2("button", primary2 ? "act-btn primary" : "act-btn", label);
+    button2.type = "button";
+    wireAction(button2, onClick, okMessage);
+    return button2;
+  }
+  function metaButton(label, icon2, onClick, okMessage, title) {
+    const button2 = el2("button", "meta-btn");
+    button2.type = "button";
+    if (title) button2.title = title;
+    const iconWrap = el2("span", "meta-btn-icon");
+    iconWrap.innerHTML = icon2;
+    button2.append(iconWrap, document.createTextNode(label));
+    wireAction(button2, onClick, okMessage);
+    return button2;
+  }
+  function setSettingsStatus(text, tone2 = "info") {
+    if (!settingsStatus) return;
+    settingsStatus.textContent = text;
+    settingsStatus.dataset.tone = tone2;
+    settingsStatus.hidden = !text;
   }
   function appBaseUrl() {
     const candidates = [window.location.origin];
@@ -3007,48 +3138,179 @@ ${GUEST_UI_LOOK_CSS}`;
       } catch {
       }
     }
-    for (const candidate of candidates) {
-      if (!candidate || candidate === "null") continue;
+    for (const raw of candidates) {
       try {
-        const url = new URL(candidate);
-        if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
+        const url = new URL(raw);
+        if (url.protocol === "http:" || url.protocol === "https:") return url.origin;
       } catch {
       }
     }
     return null;
   }
-  async function openExtensionSettings() {
-    const origin = appBaseUrl();
-    if (!origin) {
-      toast("error", "Could not open settings: app address unavailable.");
-      return;
-    }
-    const url = new URL("/", origin);
-    url.searchParams.set("settings", "extensions");
-    if (currentSessionId) url.searchParams.set("session", currentSessionId);
+  async function saveSetting(id, value, secret) {
+    setSettingsStatus("Saving\u2026");
     try {
-      await host.openUrl(url.toString());
+      const origin = appBaseUrl();
+      const response = await host.serviceRequest({
+        method: "POST",
+        path: "/settings",
+        body: JSON.stringify({ id, value, secret, ...origin ? { origin } : {} })
+      });
+      let result = null;
+      if (typeof response.body === "string") {
+        try {
+          result = JSON.parse(response.body);
+        } catch {
+          result = null;
+        }
+      }
+      if (response.status !== 200 || !result || result.ok !== true) {
+        throw new Error(
+          result?.message || `The service answered HTTP ${response.status}.`
+        );
+      }
+      if (result.settings && typeof result.settings === "object") {
+        settingsSnapshot = { ...result.settings };
+      } else if (secret) {
+        delete settingsSnapshot[id];
+      } else {
+        settingsSnapshot[id] = value;
+      }
+      if (Array.isArray(result.secretsSet)) {
+        tokenConfigured = result.secretsSet.includes("token");
+      }
+      setSettingsStatus("Saved", "success");
+      if (id === "display-scope" || id === "display-recent-hours") {
+        try {
+          await host.serviceRequest({
+            method: "POST",
+            path: "/status",
+            ...directory ? { query: { directory } } : {},
+            body: JSON.stringify({ id: "refresh" })
+          });
+        } catch {
+        }
+      }
+      return true;
     } catch (error) {
-      const message = error instanceof HostRequestError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error);
-      toast("error", `Could not open settings: ${message}`);
+      const message = actionError(error);
+      setSettingsStatus(`Could not save: ${message}`, "error");
+      toast("error", `Could not save settings: ${message}`);
+      return false;
     }
   }
-  function actionButton(label, onClick, okMessage, primary2 = false) {
-    const button2 = el2("button", primary2 ? "act-btn primary" : "act-btn", label);
-    button2.type = "button";
-    button2.addEventListener("click", (event) => {
-      event.stopPropagation();
-      void (async () => {
-        try {
-          await onClick();
-          toast("success", okMessage);
-        } catch (error) {
-          const message = error instanceof HostRequestError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error);
-          toast("error", `Action failed: ${message}`);
-        }
-      })();
+  function settingsFieldControl(field2) {
+    if (field2.kind === "select") {
+      const select = el2("select", "settings-control");
+      select.id = `set-${field2.id}`;
+      for (const option of field2.options ?? []) {
+        const optionElement = el2("option", void 0, option.label);
+        optionElement.value = option.value;
+        select.append(optionElement);
+      }
+      const current = settingValue(settingsSnapshot, field2);
+      select.value = [...select.options].some(
+        (option) => option.value === current
+      ) ? current : field2.default ?? "";
+      select.addEventListener("change", () => {
+        void saveSetting(field2.id, select.value, false);
+      });
+      return select;
+    }
+    const input = el2("input", "settings-control");
+    input.id = `set-${field2.id}`;
+    input.type = field2.kind === "secret" ? "password" : "text";
+    input.autocomplete = "off";
+    if (field2.kind === "secret") {
+      input.value = "";
+      input.placeholder = tokenConfigured ? "Configured \u2014 leave blank to keep current token" : field2.placeholder ?? "Access token";
+      input.addEventListener("change", () => {
+        const value = input.value.trim();
+        if (!value) return;
+        void saveSetting(field2.id, value, true).then((saved) => {
+          if (!saved) return;
+          input.value = "";
+          input.placeholder = "Token saved";
+        });
+      });
+    } else {
+      const current = settingValue(settingsSnapshot, field2);
+      input.value = current;
+      if (field2.placeholder) input.placeholder = field2.placeholder;
+      input.addEventListener("change", () => {
+        const value = input.value.trim();
+        if (!value || value === current) return;
+        void saveSetting(field2.id, value, false);
+      });
+    }
+    return input;
+  }
+  function renderSettingsForm() {
+    if (!settingsRoot) return;
+    settingsRoot.replaceChildren();
+    const head = div("settings-head");
+    head.append(el2("div", "settings-title", "Settings"));
+    const back = el2("button", "settings-back", "Back");
+    back.type = "button";
+    back.addEventListener("click", () => {
+      setSettingsOpen(false);
     });
-    return button2;
+    head.append(back);
+    settingsStatus = div("settings-status");
+    settingsStatus.hidden = true;
+    settingsRoot.append(
+      head,
+      settingsStatus,
+      el2("div", "settings-hint", "Changes save automatically.")
+    );
+    for (const section of SETTINGS_SECTIONS) {
+      const block = div("settings-section");
+      block.append(el2("div", "settings-section-title", section.title));
+      for (const field2 of section.fields) {
+        const row = div("settings-field");
+        const label = el2("label", "settings-label", field2.label);
+        label.htmlFor = `set-${field2.id}`;
+        row.append(label, settingsFieldControl(field2));
+        block.append(row);
+      }
+      settingsRoot.append(block);
+    }
+  }
+  async function refreshSettingsSnapshot() {
+    try {
+      const response = await host.serviceRequest({ method: "GET", path: "/settings" });
+      if (response.status !== 200 || typeof response.body !== "string") return;
+      const data = JSON.parse(response.body);
+      if (!data.ok) return;
+      if (data.settings && typeof data.settings === "object") {
+        settingsSnapshot = { ...data.settings };
+      }
+      tokenConfigured = Boolean(data.tokenConfigured);
+      if (settingsOpen && !settingsRoot.contains(document.activeElement)) {
+        settingsStatus = null;
+        renderSettingsForm();
+      }
+    } catch {
+    }
+  }
+  function setSettingsOpen(open) {
+    settingsOpen = open;
+    settingsButton.classList.toggle("active", open);
+    if (open) {
+      clearBanner();
+      clearWarnings();
+      hideContent();
+      projectRow.hidden = true;
+      mainView.hidden = true;
+      settingsRoot.hidden = false;
+      renderSettingsForm();
+      void refreshSettingsSnapshot();
+      return;
+    }
+    settingsRoot.hidden = true;
+    settingsRoot.replaceChildren();
+    mainView.hidden = false;
+    void load();
   }
   function buildCard(mr, project, session = null) {
     const card = div("mr-card");
@@ -3056,7 +3318,10 @@ ${GUEST_UI_LOOK_CSS}`;
     const openButton = el2("button", "mr-open");
     openButton.type = "button";
     openButton.title = "Browse in GitLab";
-    openButton.setAttribute("aria-label", `Browse merge request !${mr.iid} in GitLab: ${mr.title}`);
+    openButton.setAttribute(
+      "aria-label",
+      `Browse merge request !${mr.iid} in GitLab: ${mr.title}`
+    );
     openButton.addEventListener("click", () => {
       void host.openUrl(mr.web_url);
     });
@@ -3074,33 +3339,41 @@ ${GUEST_UI_LOOK_CSS}`;
     time.title = fullDate(mr.updated_at);
     top.append(branches, time);
     const title = el2("div", "mr-title", mr.title);
+    openButton.append(top, title);
     const meta = div("mr-meta");
     const authorLabel = mr.author ? `@${mr.author}` : "unknown author";
-    const avatar = el2("span", "avatar", (mr.author || "?").slice(0, 1).toUpperCase());
+    const avatar = el2(
+      "span",
+      "avatar",
+      (mr.author || "?").slice(0, 1).toUpperCase()
+    );
     avatar.setAttribute("aria-hidden", "true");
-    meta.append(avatar, el2("span", "author", authorLabel));
-    openButton.append(top, title, meta);
+    const metaActions = div("meta-actions");
+    if (session) {
+      const sessionButton = metaButton(
+        "Session",
+        SESSION_ICON,
+        () => host.openSession(session.id),
+        "Session opened",
+        session.active ? `Open active session: ${session.title}` : `Open latest session: ${session.title}`
+      );
+      metaActions.append(sessionButton);
+    }
+    metaActions.append(
+      metaButton(
+        "Browse",
+        BROWSE_ICON,
+        () => host.openUrl(mr.web_url),
+        "Opened in GitLab",
+        "Browse merge request in GitLab"
+      )
+    );
+    meta.append(avatar, el2("span", "author", authorLabel), metaActions);
     const actions = div("mr-actions");
     const reviewPrompt = `Preview merge request !${mr.iid}: ${mr.title}
 ${mr.web_url}
 Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
-    if (session) {
-      const sessionButton = actionButton(
-        "Session",
-        () => host.openSession(session.id),
-        "Session opened"
-      );
-      sessionButton.title = session.active ? `Open active session: ${session.title}` : `Open latest session: ${session.title}`;
-      actions.append(sessionButton);
-    }
-    const browseButton = actionButton(
-      "Browse",
-      () => host.openUrl(mr.web_url),
-      "Opened in GitLab"
-    );
-    browseButton.title = "Browse merge request in GitLab";
     actions.append(
-      browseButton,
       actionButton(
         "Ask agent",
         () => host.compose({ text: reviewPrompt, mode: "append" }),
@@ -3121,14 +3394,20 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
         }),
         "Attached to chat"
       ),
-      actionButton("Copy link", () => host.writeClipboard(mr.web_url), "MR link copied")
+      actionButton(
+        "Copy link",
+        () => host.writeClipboard(mr.web_url),
+        "MR link copied"
+      )
     );
-    card.append(openButton, actions);
+    card.append(openButton, meta, actions);
     return card;
   }
   async function resolveSessionTargets(groups) {
     const targets = /* @__PURE__ */ new Map();
-    const wanted = groups.filter((group) => group.mrs.length > 0 && (group.directories?.length ?? 0) > 0);
+    const wanted = groups.filter(
+      (group) => group.mrs.length > 0 && (group.directories?.length ?? 0) > 0
+    );
     if (wanted.length === 0 || typeof host.listProjects !== "function" || typeof host.listSessions !== "function") {
       return targets;
     }
@@ -3141,7 +3420,8 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     }
     if (projects.length === 0) return targets;
     const projectByDir = /* @__PURE__ */ new Map();
-    for (const project of projects) projectByDir.set(directoryKey(project.directory), project.id);
+    for (const project of projects)
+      projectByDir.set(directoryKey(project.directory), project.id);
     let worktrees = null;
     for (const group of wanted) {
       const dirs = group.directories ?? [];
@@ -3160,7 +3440,8 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
             try {
               const snapshot = await host.listWorktrees(project.id);
               for (const worktree of snapshot?.worktrees ?? []) {
-                if (worktree.status === "invalid" || worktree.status === "missing") continue;
+                if (worktree.status === "invalid" || worktree.status === "missing")
+                  continue;
                 const key = directoryKey(worktree.directory);
                 if (!worktrees.has(key)) worktrees.set(key, project.id);
               }
@@ -3220,12 +3501,18 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
         icon2.innerHTML = REPO_ICON;
         const name = el2("span", "group-project", group.project);
         name.title = group.project;
-        head.append(icon2, name, el2("span", "group-count", String(group.total ?? group.mrs.length)));
+        head.append(
+          icon2,
+          name,
+          el2("span", "group-count", String(group.total ?? group.mrs.length))
+        );
         section.append(head);
       }
       const cards = div("group-cards");
       for (const mr of group.mrs) {
-        cards.append(buildCard(mr, group.project, sessionTargets.get(group.project) ?? null));
+        cards.append(
+          buildCard(mr, group.project, sessionTargets.get(group.project) ?? null)
+        );
         shown += 1;
       }
       section.append(cards);
@@ -3247,13 +3534,13 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     countBadge.hidden = true;
     brand.append(mark, el2("div", "title", "GitLab MRs"), countBadge);
     const actionsGroup = div("head-actions");
-    const settingsButton = el2("button", "icon-btn");
+    settingsButton = el2("button", "icon-btn");
     settingsButton.type = "button";
     settingsButton.title = "GitLab MRs settings";
-    settingsButton.setAttribute("aria-label", "Open GitLab MRs settings");
+    settingsButton.setAttribute("aria-label", "GitLab MRs settings");
     settingsButton.innerHTML = SETTINGS_ICON;
     settingsButton.addEventListener("click", () => {
-      void openExtensionSettings();
+      setSettingsOpen(!settingsOpen);
     });
     refreshButton = el2("button", "icon-btn");
     refreshButton.type = "button";
@@ -3277,15 +3564,30 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     emptyRoot = div("empty-host");
     skeletonRoot = div("skeleton-wrap");
     skeletonRoot.hidden = true;
-    skeletonRoot.append(div("skeleton-card"), div("skeleton-card"), div("skeleton-card"));
+    skeletonRoot.append(
+      div("skeleton-card"),
+      div("skeleton-card"),
+      div("skeleton-card")
+    );
     listRoot = div("list-host");
     listRoot.hidden = true;
     moreNote = div("more-note");
     moreNote.hidden = true;
-    body.append(notice, warningRoot, emptyRoot, skeletonRoot, listRoot, moreNote);
+    mainView = div("main-view");
+    mainView.append(
+      notice,
+      warningRoot,
+      emptyRoot,
+      skeletonRoot,
+      listRoot,
+      moreNote
+    );
+    settingsRoot = div("settings-host");
+    settingsRoot.hidden = true;
+    body.append(mainView, settingsRoot);
     root.replaceChildren(header, projectRow, body);
     window.setInterval(() => {
-      if (!inFlight && !document.hidden) void load();
+      if (!settingsOpen && !inFlight && !document.hidden) void load();
     }, 1e4);
   }
   function resetForDirectory() {
@@ -3310,6 +3612,7 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
     await load();
   }
   async function load() {
+    if (settingsOpen) return;
     const current = ++loadSeq;
     clearBanner();
     inFlight = true;
@@ -3362,15 +3665,24 @@ Branches: ${mr.source_branch} \u2192 ${mr.target_branch}`;
   host.onReady((ctx) => {
     applyHostReady(ctx, document.documentElement);
     if (typeof ctx.locale === "string" && ctx.locale) locale = ctx.locale;
-    currentSessionId = ctx.session?.id ?? null;
+    settingsSnapshot = { ...ctx.settings ?? {} };
     if (!mounted) {
       mounted = true;
       buildUi();
+      host.onSettings((next) => {
+        settingsSnapshot = { ...next ?? {} };
+        if (settingsOpen && !settingsRoot.contains(document.activeElement)) {
+          setSettingsStatus("");
+          settingsStatus = null;
+          renderSettingsForm();
+        }
+      });
     }
-    if (ctx.directory !== directory) {
+    const directoryChanged = ctx.directory !== directory;
+    if (directoryChanged) {
       directory = ctx.directory;
       resetForDirectory();
-      void load();
     }
+    if (!settingsOpen && directoryChanged) void load();
   });
 })();
